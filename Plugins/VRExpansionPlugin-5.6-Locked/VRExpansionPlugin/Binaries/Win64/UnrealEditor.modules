@@ -1,0 +1,7 @@
+{
+  "Modules": {
+    "VRExpansionPlugin": "UnrealEditor-VRExpansionPlugin.dll",
+    "VRExpansionEditor": "UnrealEditor-VRExpansionEditor.dll"
+  },
+  "BuildId": "43139311"
+}
