@@ -27,3 +27,6 @@ local.properties
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Unreal cook file order logs
+/Build/*/FileOpenOrder/
