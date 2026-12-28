@@ -1,4 +1,6 @@
 # ABias_Environment (PicoGame)
+
+> **分支开发说明**　[角色图集与 LOD、三个办公室子关的加载方式及测试记录](分关与角色修改说明.md)
 ### Unreal Engine 5.6 + PICO OpenXR · 高校课题组 VR 交互与实验游戏项目
 
 > **项目简介 / Overview**  
