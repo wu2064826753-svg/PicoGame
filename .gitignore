@@ -5,6 +5,21 @@
 /Saved/
 /Plugins/**/Intermediate/
 
+# UE Android packaging output (keep native PICO files in Build/Android)
+/Build/Android/project.properties
+/Build/Android_ASTC/FileOpenOrder/*.log
+/Build/Android/src/com/abias/picogame/AlarmReceiver.java
+/Build/Android/src/com/abias/picogame/DownloaderActivity.java
+/Build/Android/src/com/abias/picogame/OBBData.java
+/Build/Android/src/com/abias/picogame/OBBDownloaderService.java
+/Build/Android/src/com/epicgames/unreal/DownloadShim.java
+
+# Local experiment exports outside Saved/ and Python cache
+/PicoData/
+/PicoExports/
+/ExperimentData/
+/Tools/__pycache__/
+
 # Generated IDE projects and local settings
 /.vs/
 /.idea/

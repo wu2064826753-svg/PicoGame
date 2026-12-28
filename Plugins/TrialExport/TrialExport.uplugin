@@ -1,0 +1,10 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "Trial Export",
+  "EnabledByDefault": true,
+  "Modules": [
+    { "Name": "TrialExport", "Type": "Runtime", "LoadingPhase": "PreDefault" }
+  ]
+}
