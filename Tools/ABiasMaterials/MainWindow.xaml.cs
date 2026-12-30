@@ -932,11 +932,47 @@ namespace ABiasMaterials
 
         private string RefreshWirelessAddresses()
         {
-            string selected = WirelessIpCombo.SelectedItem as string;
-            var ips = WirelessReceiverServer.GetLocalLanIPv4Addresses().Where(ip => ip != "127.0.0.1").ToList();
-            WirelessIpCombo.ItemsSource = ips;
-            WirelessIpCombo.SelectedItem = ips.Contains(selected) ? selected : ips.FirstOrDefault();
-            return WirelessIpCombo.SelectedItem as string;
+            var previous = WirelessIpCombo.SelectedItem as LanAddressOption;
+            string previousAddress = previous?.Address;
+            var options = WirelessReceiverServer.GetLocalLanAddressOptions()
+                .Where(o => !string.Equals(o.Address, "127.0.0.1", StringComparison.Ordinal))
+                .ToList();
+            WirelessIpCombo.ItemsSource = options;
+
+            LanAddressOption selected = null;
+            if (!string.IsNullOrEmpty(previousAddress))
+            {
+                selected = options.FirstOrDefault(o =>
+                    string.Equals(o.Address, previousAddress, StringComparison.OrdinalIgnoreCase));
+            }
+            if (selected == null)
+                selected = options.FirstOrDefault(o => o.IsRecommended) ?? options.FirstOrDefault();
+            WirelessIpCombo.SelectedItem = selected;
+            return selected?.Address;
+        }
+
+        private static string FormatWirelessEndpointDisplay(string url, LanAddressOption option)
+        {
+            if (option == null || string.IsNullOrWhiteSpace(option.InterfaceName)) return url;
+            return $"{url}（{option.InterfaceName}）";
+        }
+
+        private void RefreshWirelessIpClick(object sender, RoutedEventArgs args)
+        {
+            string ip = RefreshWirelessAddresses();
+            var option = WirelessIpCombo.SelectedItem as LanAddressOption;
+            if (option == null || string.IsNullOrEmpty(ip))
+            {
+                if (wirelessServer.IsRunning) WirelessEndpointBox.Text = "未检测到局域网 IPv4 地址";
+                SetStatus("未检测到可供头显访问的局域网 IPv4 地址。", true);
+                return;
+            }
+            if (wirelessServer.IsRunning)
+            {
+                WirelessEndpointBox.Text = FormatWirelessEndpointDisplay(
+                    $"http://{ip}:{wirelessServer.ListeningPort}", option);
+            }
+            SetStatus($"已刷新局域网 IP 列表，当前选中：{option.DisplayLabel}");
         }
 
         private async void PushWirelessConfigToPico(object sender, RoutedEventArgs args)
@@ -952,7 +988,7 @@ namespace ABiasMaterials
             }
 
             if (exportBusy) return;
-            string previousIp = WirelessIpCombo.SelectedItem as string;
+            string previousIp = (WirelessIpCombo.SelectedItem as LanAddressOption)?.Address;
             string ip = RefreshWirelessAddresses();
             if (ip == null)
             {
@@ -972,15 +1008,18 @@ namespace ABiasMaterials
             {
                 wirelessServer.ConfigurePairing(RequirePairCodeCheck.IsChecked == true, code);
                 string serial = selectedDev.Serial;
-                WirelessEndpointBox.Text = $"正在写入  {url}";
+                var selectedOption = WirelessIpCombo.SelectedItem as LanAddressOption;
+                string displayUrl = FormatWirelessEndpointDisplay(url, selectedOption);
+                WirelessEndpointBox.Text = $"正在写入  {displayUrl}";
                 SetExportBusy(true);
                 await Task.Run(() => PicoAdbSync.PushWirelessConfig(adbPath, serial, url, code));
-                WirelessEndpointBox.Text = $"已写入  {url}";
+                WirelessEndpointBox.Text = $"已写入  {displayUrl}";
                 SetStatus($"已将无线接收配置写入 PICO（{url}）。拔下数据线后，同局域网即可自动推送数据。");
             }
             catch (Exception ex)
             {
-                WirelessEndpointBox.Text = $"写入失败  {url}";
+                var selectedOption = WirelessIpCombo.SelectedItem as LanAddressOption;
+                WirelessEndpointBox.Text = $"写入失败  {FormatWirelessEndpointDisplay(url, selectedOption)}";
                 SetStatus($"写入无线配置失败：{ex.Message}", true);
             }
             finally { SetExportBusy(false); }
@@ -1012,8 +1051,9 @@ namespace ABiasMaterials
                 wirelessServer.Start(RawCsvDir, requireCode, code);
                 WirelessToggleButton.Content = "停止无线接收";
                 string ip = RefreshWirelessAddresses();
+                var option = WirelessIpCombo.SelectedItem as LanAddressOption;
                 WirelessEndpointBox.Text = ip == null ? "未检测到局域网 IPv4 地址"
-                    : $"http://{ip}:{wirelessServer.ListeningPort}";
+                    : FormatWirelessEndpointDisplay($"http://{ip}:{wirelessServer.ListeningPort}", option);
                 WirelessStatusHint.Text = requireCode
                     ? $"已开启接收（配对码：{code}）。头显同 Wi-Fi 下自动发现或按配置推送。"
                     : "已开启局域网免密直连。请注意避免多人实验串台。";

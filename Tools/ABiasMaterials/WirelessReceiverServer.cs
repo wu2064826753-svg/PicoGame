@@ -11,6 +11,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 
 namespace ABiasMaterials
 {
@@ -20,6 +21,16 @@ namespace ABiasMaterials
         public string FileName { get; set; } = "";
         public string DeviceId { get; set; } = "";
         public bool WasUpdated { get; set; }
+    }
+
+    internal sealed class LanAddressOption
+    {
+        public string Address { get; set; } = "";
+        public string InterfaceName { get; set; } = "";
+        public string CategoryLabel { get; set; } = "";
+        public bool IsRecommended { get; set; }
+        public int Priority { get; set; }
+        public string DisplayLabel => $"{Address}（{InterfaceName} · {CategoryLabel}）";
     }
 
     /// <summary>
@@ -105,7 +116,12 @@ namespace ABiasMaterials
 
         public static List<string> GetLocalLanIPv4Addresses()
         {
-            var results = new List<string>();
+            return GetLocalLanAddressOptions().Select(o => o.Address).ToList();
+        }
+
+        public static List<LanAddressOption> GetLocalLanAddressOptions()
+        {
+            var results = new List<LanAddressOption>();
             try
             {
                 foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -119,13 +135,159 @@ namespace ABiasMaterials
                         if (addr.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                         string ip = addr.Address.ToString();
                         if (ip.StartsWith("127.") || ip.StartsWith("169.254.")) continue;
-                        results.Add(ip);
+                        results.Add(ClassifyLanAddress(ni, ip));
                     }
                 }
             }
             catch { }
-            if (results.Count == 0) results.Add("127.0.0.1");
-            return results.Distinct().ToList();
+
+            var deduped = results
+                .GroupBy(o => o.Address, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderBy(o => o.Priority).ThenByDescending(o => o.IsRecommended).First())
+                .OrderBy(o => o.Priority)
+                .ThenBy(o => o.Address, StringComparer.Ordinal)
+                .ToList();
+
+            if (deduped.Count == 0)
+            {
+                deduped.Add(new LanAddressOption
+                {
+                    Address = "127.0.0.1",
+                    InterfaceName = "本机回环",
+                    CategoryLabel = "其他网络",
+                    IsRecommended = false,
+                    Priority = 999
+                });
+            }
+            return deduped;
+        }
+
+        private static LanAddressOption ClassifyLanAddress(NetworkInterface ni, string ip)
+        {
+            string name = ni.Name ?? "";
+            string description = ni.Description ?? "";
+            string text = (name + " " + description).ToLowerInvariant();
+
+            if (ContainsAny(text, "mihomo", "clash", "sing-box", "v2ray", "nekobox", "wintun", "meta") ||
+                ContainsTunToken(text) ||
+                ip.StartsWith("198.18.", StringComparison.Ordinal) ||
+                ip.StartsWith("198.19.", StringComparison.Ordinal))
+            {
+                return new LanAddressOption
+                {
+                    Address = ip,
+                    InterfaceName = name,
+                    CategoryLabel = "代理/虚拟网卡，不推荐",
+                    IsRecommended = false,
+                    Priority = 90
+                };
+            }
+
+            if (ContainsAny(text, "radmin", "vpn", "wireguard", "openvpn", "tailscale", "zerotier",
+                "hamachi", "nordlynx", "tap-windows", "sangfor", "easyconnect"))
+            {
+                return new LanAddressOption
+                {
+                    Address = ip,
+                    InterfaceName = name,
+                    CategoryLabel = "VPN 虚拟网卡，不推荐",
+                    IsRecommended = false,
+                    Priority = 91
+                };
+            }
+
+            bool isMobileHotspot = ip.StartsWith("192.168.137.", StringComparison.Ordinal) ||
+                text.Contains("wi-fi direct") || text.Contains("本地连接*");
+
+            if (ContainsAny(text, "vethernet", "wsl", "hyper-v", "vmware", "virtualbox", "vbox",
+                "docker", "loopback"))
+            {
+                return new LanAddressOption
+                {
+                    Address = ip,
+                    InterfaceName = name,
+                    CategoryLabel = "WSL/虚拟机网卡，不推荐",
+                    IsRecommended = false,
+                    Priority = 92
+                };
+            }
+
+            // Check hotspot before the generic "virtual" token, because Windows hotspot adapters
+            // are commonly described as "Microsoft Wi-Fi Direct Virtual Adapter".
+            if (isMobileHotspot)
+            {
+                return new LanAddressOption
+                {
+                    Address = ip,
+                    InterfaceName = name,
+                    CategoryLabel = "Windows 移动热点，推荐",
+                    IsRecommended = true,
+                    Priority = 10
+                };
+            }
+
+            if (text.Contains("virtual"))
+            {
+                return new LanAddressOption
+                {
+                    Address = ip,
+                    InterfaceName = name,
+                    CategoryLabel = "WSL/虚拟机网卡，不推荐",
+                    IsRecommended = false,
+                    Priority = 92
+                };
+            }
+
+            if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+            {
+                return new LanAddressOption
+                {
+                    Address = ip,
+                    InterfaceName = name,
+                    CategoryLabel = "Wi-Fi/手机热点，推荐",
+                    IsRecommended = true,
+                    Priority = 20
+                };
+            }
+
+            if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet ||
+                ni.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet ||
+                ni.NetworkInterfaceType == NetworkInterfaceType.FastEthernetT ||
+                ni.NetworkInterfaceType == NetworkInterfaceType.FastEthernetFx)
+            {
+                return new LanAddressOption
+                {
+                    Address = ip,
+                    InterfaceName = name,
+                    CategoryLabel = "有线局域网，推荐",
+                    IsRecommended = true,
+                    Priority = 30
+                };
+            }
+
+            return new LanAddressOption
+            {
+                Address = ip,
+                InterfaceName = name,
+                CategoryLabel = "其他网络",
+                IsRecommended = false,
+                Priority = 50
+            };
+        }
+
+        private static bool ContainsAny(string text, params string[] tokens)
+        {
+            foreach (string token in tokens)
+            {
+                if (text.Contains(token)) return true;
+            }
+            return false;
+        }
+
+        private static bool ContainsTunToken(string text)
+        {
+            // Match "tun", "tun0" etc. without matching "tunnel" or "wintun".
+            return Regex.IsMatch(text, @"(^|[^a-z])tun([^a-z]|$)");
         }
 
         public void Start(string saveDirectory, bool requirePairCode, string pairCode, int preferredPort = DefaultHttpPort)

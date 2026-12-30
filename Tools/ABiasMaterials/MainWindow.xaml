@@ -354,7 +354,10 @@
                         </DockPanel>
                         <DockPanel Margin="0,7,0,0">
                             <TextBlock Text="写入头显的 IP" VerticalAlignment="Center" Margin="0,0,8,0" />
-                            <ComboBox x:Name="WirelessIpCombo" MinHeight="28" Padding="6,3"
+                            <Button DockPanel.Dock="Right" Content="刷新" Click="RefreshWirelessIpClick"
+                                    Padding="9,4" MinHeight="28" FontSize="12" Margin="6,0,0,0"
+                                    ToolTip="切换 Wi-Fi 或手机热点后，重新扫描本机局域网 IP" />
+                            <ComboBox x:Name="WirelessIpCombo" MinHeight="28" Padding="6,3" DisplayMemberPath="DisplayLabel"
                                       ToolTip="选择与头显处于同一局域网的电脑 IPv4 地址" />
                         </DockPanel>
                         <TextBox x:Name="WirelessEndpointBox" IsReadOnly="True" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Margin="0,7,0,0" Style="{StaticResource PathField}"
