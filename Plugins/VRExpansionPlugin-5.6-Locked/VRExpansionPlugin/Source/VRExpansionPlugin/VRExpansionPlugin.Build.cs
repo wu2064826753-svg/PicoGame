@@ -86,6 +86,8 @@ public class VRExpansionPlugin : ModuleRules
                 //"Engine",
                 "InputCore",
                 "ImageCore", // For new stereo layer stuff
+                "ImageWrapper",
+                "Json",
                 //"FLEX", remove comment if building in the NVIDIA flex branch - NOTE when put in place FLEX only listed win32 and win64 at compatible platforms
                 //"HeadMountedDisplay",
                 "RHI",
