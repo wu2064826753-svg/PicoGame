@@ -1,5 +1,6 @@
 #include "TrialExportLibrary.h"
 #include "TrialExportInternal.h"
+#include "TrialConfigSubsystem.h"
 #include "ProbeTimingLibrary.h"
 #include "TrialWirelessSync.h"
 #include "Containers/StringConv.h"
@@ -200,6 +201,23 @@ bool ReadStringProperty(UObject* Obj, const TCHAR* PropName, FString& OutValue)
         return true;
     }
     return false;
+}
+
+UWorld* ResolveActiveGameWorld()
+{
+    if (!GEngine)
+    {
+        return nullptr;
+    }
+    for (const FWorldContext& Context : GEngine->GetWorldContexts())
+    {
+        UWorld* World = Context.World();
+        if (IsValid(World) && (World->WorldType == EWorldType::Game || World->WorldType == EWorldType::PIE))
+        {
+            return World;
+        }
+    }
+    return nullptr;
 }
 
 /** Pass through control columns from D onward and the resolved trial's playback metadata. */
@@ -629,6 +647,11 @@ bool UTrialExportLibrary::AppendDotProbeTrial(FString& Session, FString Series,
     double ReactionTimeMsMin, double ReactionTimeMsMax, double FixationPointTime,
     double Interval1Ms, double CueTime, double Interval2Ms, double TargetTime, double FeedbackTime)
 {
+    if (UWorld* World = ResolveActiveGameWorld())
+    {
+        UTrialConfigSubsystem::EnsureTrialCountSyncedForWorld(World);
+    }
+
     const FDateTime Now = FDateTime::UtcNow();
     if (Session.IsEmpty())
     {

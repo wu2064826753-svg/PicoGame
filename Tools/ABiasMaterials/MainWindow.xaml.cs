@@ -107,6 +107,7 @@ namespace ABiasMaterials
             {
                 suppressPlanAutoSave = false;
             }
+            UpdateLoopCountAvailability();
 
             RequirePairCodeCheck.IsChecked = preferences.RequirePairCode;
             PairCodeBox.Text = preferences.PairCode;
@@ -183,7 +184,9 @@ namespace ABiasMaterials
             UpdateReceiverButton();
 
             ready = true;
+            UpdateLoopCountAvailability();
             TryReloadPublishedDatasets(null, out _, out _);
+            UpdatePlannedTrialsSummary();
             UpdateExportSummary();
             UpdateImportButton();
             Loaded += async (s, e) => await RunInitialAutoFeaturesAsync();
@@ -349,6 +352,7 @@ namespace ABiasMaterials
         {
             int revision = ++previewRevision;
             currentTable = null;
+            UpdatePlannedTrialsSummary();
             UpdateImportButton();
             Issues.Visibility = Visibility.Collapsed;
             PreviewGrid.ItemsSource = null;
@@ -391,6 +395,7 @@ namespace ABiasMaterials
                         UpdateImportButton();
                     }
                     currentTable = table;
+                    UpdatePlannedTrialsSummary();
                     AddColumn("行号", "Line", 52);
                     int previewColumns = Math.Min(table.Headers.Length, 64);
                     for (int i = 0; i < previewColumns; i++)
@@ -405,6 +410,7 @@ namespace ABiasMaterials
                 {
                     if (revision != previewRevision)
                         return;
+                    UpdatePlannedTrialsSummary();
                     EmptyTable.Text = "请修正下方的问题或重新选择表格";
                     ShowIssues(new[] { error.Message });
                     SetStatus("无法预览此表格。", true);
@@ -508,6 +514,7 @@ namespace ABiasMaterials
             {
                 SetImportBusy(false);
                 UpdateImportButton();
+                UpdatePlannedTrialsSummary();
             }
             PromptForPermissionIfNeeded("导入材料文件", permissionError);
         }
@@ -714,6 +721,7 @@ namespace ABiasMaterials
             {
                 count = list.Count;
                 UpdateImportButton();
+                UpdatePlannedTrialsSummary();
                 return true;
             }
 
@@ -725,7 +733,10 @@ namespace ABiasMaterials
                 PublishedDatasetsCombo.ItemsSource = list;
                 count = list.Count;
                 if (list.Count == 0)
+                {
+                    UpdatePlannedTrialsSummary();
                     return true;
+                }
 
                 LocalDatasetEntry target = null;
                 if (!string.IsNullOrWhiteSpace(preferredDatasetId))
@@ -746,6 +757,7 @@ namespace ABiasMaterials
                 suppressPlanAutoSave = previousSuppress;
             }
             UpdateImportButton();
+            UpdatePlannedTrialsSummary();
             return true;
         }
 
@@ -758,21 +770,74 @@ namespace ABiasMaterials
 
         private void PlanSelectionChanged(object sender, SelectionChangedEventArgs args)
         {
-            if (!ready || suppressPlanAutoSave) return;
+            if (!ready) return;
+            UpdatePlannedTrialsSummary();
+            if (suppressPlanAutoSave) return;
             UpdateImportButton();
             SchedulePlanAutoSave();
         }
 
         private void PlanTextChanged(object sender, TextChangedEventArgs args)
         {
-            if (!ready || suppressPlanAutoSave) return;
+            if (!ready) return;
+            UpdatePlannedTrialsSummary();
+            if (suppressPlanAutoSave) return;
             SchedulePlanAutoSave();
         }
 
         private void PlanCheckChanged(object sender, RoutedEventArgs args)
         {
-            if (!ready || suppressPlanAutoSave) return;
+            if (!ready) return;
+            UpdateLoopCountAvailability();
+            UpdatePlannedTrialsSummary();
+            if (suppressPlanAutoSave) return;
             SchedulePlanAutoSave();
+        }
+
+        private void UpdateLoopCountAvailability()
+        {
+            bool enabled = LoopEnabledCheck.IsChecked == true;
+            LoopCountBox.IsEnabled = enabled;
+            LoopCountBox.Opacity = enabled ? 1.0 : 0.48;
+        }
+
+        private bool IsPreviewTablePendingImport()
+        {
+            if (currentTable == null || string.IsNullOrWhiteSpace(CsvPath.Text)) return false;
+            if (importedCsvSignature == null) return true;
+            return !SameSourceSignature(importedCsvSignature,
+                CaptureCsvSourceSignature(CsvPath.Text, ImageRootPath.Text));
+        }
+
+        private void UpdatePlannedTrialsSummary()
+        {
+            if (PlannedTrialsSummary == null) return;
+            LocalDatasetEntry selected = PublishedDatasetsCombo.SelectedItem as LocalDatasetEntry;
+            bool pendingTable = IsPreviewTablePendingImport();
+            int rows = 0;
+            if (currentTable != null && (pendingTable || selected == null || selected.TrialCount <= 0))
+                rows = currentTable.Rows.Count;
+            else if (selected != null && selected.TrialCount > 0)
+                rows = selected.TrialCount;
+            else if (currentTable != null)
+                rows = currentTable.Rows.Count;
+            if (rows <= 0)
+            {
+                PlannedTrialsSummary.Text = "导入或选择点探测材料包后显示预计总试次";
+                return;
+            }
+            bool loopEnabled = LoopEnabledCheck.IsChecked == true;
+            int loopCount = 1;
+            if (loopEnabled &&
+                (!int.TryParse(LoopCountBox.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out loopCount) ||
+                 loopCount < 1 || loopCount > 100))
+            {
+                PlannedTrialsSummary.Text = "预计总试次：请先填写 1~100 的循环次数";
+                return;
+            }
+            long rounds = loopEnabled ? loopCount : 1;
+            long total = (long)rows * rounds;
+            PlannedTrialsSummary.Text = $"预计总试次：{rows} 题 × {rounds} 轮 = {total} 题（头显跑完自动结束）";
         }
 
         private void SchedulePlanAutoSave()

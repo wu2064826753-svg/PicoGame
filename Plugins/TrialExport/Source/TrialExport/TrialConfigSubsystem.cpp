@@ -3,12 +3,15 @@
 #include "TrialExportLibrary.h"
 #include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
+#include "TimerManager.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Actor.h"
 #include "HAL/FileManager.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
+#include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 #if PLATFORM_ANDROID
 #include <cerrno>
@@ -329,6 +332,93 @@ void Inject(AActor* Actor, const FTrialConfig& Config)
         }
     }
 }
+
+int64 QueryPlannedTrialCount(UWorld* World)
+{
+    if (!IsValid(World)) return 0;
+
+    UClass* LibraryClass = FindObject<UClass>(nullptr, TEXT("/Script/VRExpansionPlugin.ABiasDotProbeLibrary"));
+    if (!LibraryClass)
+    {
+        UE_LOG(LogTrialExport, Warning,
+            TEXT("Config: cannot find /Script/VRExpansionPlugin.ABiasDotProbeLibrary for planned trial query"));
+        return 0;
+    }
+
+    UFunction* Func = LibraryClass->FindFunctionByName(FName(TEXT("GetDotProbeScheduleInfo")));
+    if (!Func)
+    {
+        UE_LOG(LogTrialExport, Warning,
+            TEXT("Config: ABiasDotProbeLibrary.GetDotProbeScheduleInfo function not found"));
+        return 0;
+    }
+
+    TArray<uint8> Parms;
+    Parms.SetNumZeroed(Func->ParmsSize);
+    for (TFieldIterator<FProperty> PropIt(Func); PropIt && (PropIt->PropertyFlags & CPF_Parm); ++PropIt)
+        PropIt->InitializeValue_InContainer(Parms.GetData());
+
+    const auto DestroyParms = [Func, &Parms]()
+    {
+        for (TFieldIterator<FProperty> PropIt(Func); PropIt && (PropIt->PropertyFlags & CPF_Parm); ++PropIt)
+            PropIt->DestroyValue_InContainer(Parms.GetData());
+    };
+
+    FObjectPropertyBase* WorldContextProp = nullptr;
+    FNumericProperty* OutPlannedProp = nullptr;
+    for (TFieldIterator<FProperty> PropIt(Func); PropIt && (PropIt->PropertyFlags & CPF_Parm); ++PropIt)
+    {
+        FProperty* Prop = *PropIt;
+        if (Prop->GetFName() == FName(TEXT("WorldContextObject")))
+        {
+            WorldContextProp = CastField<FObjectPropertyBase>(Prop);
+        }
+        else if (Prop->GetFName() == FName(TEXT("OutPlannedTrials")))
+        {
+            FNumericProperty* NumericProp = CastField<FNumericProperty>(Prop);
+            if (NumericProp && NumericProp->IsInteger())
+                OutPlannedProp = NumericProp;
+        }
+    }
+
+    if (!WorldContextProp)
+    {
+        UE_LOG(LogTrialExport, Warning,
+            TEXT("Config: GetDotProbeScheduleInfo missing WorldContextObject FObjectPropertyBase parameter"));
+        DestroyParms();
+        return 0;
+    }
+    if (!OutPlannedProp)
+    {
+        UE_LOG(LogTrialExport, Warning,
+            TEXT("Config: GetDotProbeScheduleInfo missing OutPlannedTrials integer parameter"));
+        DestroyParms();
+        return 0;
+    }
+
+    UObject* CDO = LibraryClass->GetDefaultObject();
+    if (!CDO)
+    {
+        UE_LOG(LogTrialExport, Warning,
+            TEXT("Config: ABiasDotProbeLibrary has no default object"));
+        DestroyParms();
+        return 0;
+    }
+
+    WorldContextProp->SetObjectPropertyValue_InContainer(Parms.GetData(), World);
+    CDO->ProcessEvent(Func, Parms.GetData());
+
+    const int64 Planned = OutPlannedProp->GetSignedIntPropertyValue_InContainer(Parms.GetData());
+    DestroyParms();
+    if (Planned <= 0)
+    {
+        UE_LOG(LogTrialExport, Log,
+            TEXT("Config: active_plan planned trial count unavailable (%lld), keeping blueprint default"),
+            static_cast<long long>(Planned));
+        return 0;
+    }
+    return Planned;
+}
 }
 
 bool UTrialConfigSubsystem::DoesSupportWorldType(EWorldType::Type WorldType) const
@@ -347,10 +437,16 @@ void UTrialConfigSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 void UTrialConfigSubsystem::Deinitialize()
 {
     FWorldDelegates::OnWorldInitializedActors.Remove(InitializedHandle);
-    GetWorld()->RemoveOnActorSpawnedHandler(SpawnedHandle);
+    if (UWorld* World = GetWorld())
+    {
+        World->GetTimerManager().ClearTimer(NextTickTrialCountTimer);
+        World->RemoveOnActorSpawnedHandler(SpawnedHandle);
+    }
+    NextTickTrialCountTimer.Invalidate();
     if (Config && Config->PreviousStage.IsSet())
         TrialExport::RestoreStageIfUnchanged(Config->PreviousStage.GetValue());
     AppliedActors.Reset();
+    TrialCountSyncedActors.Reset();
     Config.Reset();
     bLoadAttempted = false;
     Super::Deinitialize();
@@ -365,6 +461,7 @@ void UTrialConfigSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
     Super::OnWorldBeginPlay(InWorld);
     ScanWorld();
+    ScheduleTrialCountSyncNextTick();
 }
 
 void UTrialConfigSubsystem::EnsureAppliedForWorld(UWorld* World)
@@ -374,6 +471,16 @@ void UTrialConfigSubsystem::EnsureAppliedForWorld(UWorld* World)
     {
         if (auto* Subsystem = World->GetSubsystem<UTrialConfigSubsystem>())
             Subsystem->ScanWorld();
+    }
+}
+
+void UTrialConfigSubsystem::EnsureTrialCountSyncedForWorld(UWorld* World)
+{
+    if (!IsValid(World)) return;
+    if (auto* Subsystem = World->GetSubsystem<UTrialConfigSubsystem>())
+    {
+        for (TActorIterator<AActor> It(World); It; ++It)
+            Subsystem->SyncTrialCountForActor(*It);
     }
 }
 
@@ -392,8 +499,60 @@ void UTrialConfigSubsystem::ScanWorld()
 void UTrialConfigSubsystem::ApplyToActor(AActor* Actor)
 {
     // Spawns before world initialization are covered by the initial scan.
-    if (!Config || !IsValid(Actor) || Actor->GetWorld() != GetWorld() || !IsTrialManager(Actor)) return;
-    if (AppliedActors.Contains(Actor)) return;
-    AppliedActors.Add(Actor);
-    Inject(Actor, *Config);
+    if (!IsValid(Actor) || Actor->GetWorld() != GetWorld() || !IsTrialManager(Actor)) return;
+    if (Config && !AppliedActors.Contains(Actor))
+    {
+        AppliedActors.Add(Actor);
+        Inject(Actor, *Config);
+    }
+    // Trial count sync is independent of experiment_config.json and must run after BeginPlay has written 9.
+    ScheduleTrialCountSyncNextTick();
+}
+
+void UTrialConfigSubsystem::ScheduleTrialCountSyncNextTick()
+{
+    UWorld* World = GetWorld();
+    if (!IsValid(World) || NextTickTrialCountTimer.IsValid()) return;
+    NextTickTrialCountTimer = World->GetTimerManager().SetTimerForNextTick(
+        FTimerDelegate::CreateUObject(this, &UTrialConfigSubsystem::SyncTrialCountNextTick));
+}
+
+void UTrialConfigSubsystem::SyncTrialCountNextTick()
+{
+    NextTickTrialCountTimer.Invalidate();
+    EnsureTrialCountSyncedForWorld(GetWorld());
+}
+
+void UTrialConfigSubsystem::SyncTrialCountForActor(AActor* Actor)
+{
+    UWorld* World = GetWorld();
+    if (!IsValid(World) || !IsValid(Actor) || Actor->GetWorld() != World || !IsTrialManager(Actor)) return;
+    if (TrialCountSyncedActors.Contains(Actor)) return;
+
+    const int64 PlannedTrials = QueryPlannedTrialCount(World);
+    if (PlannedTrials <= 0)
+    {
+        UE_LOG(LogTrialExport, Log,
+            TEXT("Config: %s.PointExperimentCount kept blueprint default (active_plan planned trials unavailable)"),
+            *Actor->GetName());
+        return;
+    }
+
+    FNumericProperty* NumProp = CastField<FNumericProperty>(
+        Actor->GetClass()->FindPropertyByName(FName(TEXT("PointExperimentCount"))));
+    if (!NumProp || !NumProp->IsInteger() || NumProp->ArrayDim != 1)
+    {
+        UE_LOG(LogTrialExport, Warning,
+            TEXT("Config: %s.PointExperimentCount expected integer property, found %s"),
+            *Actor->GetName(), NumProp ? *NumProp->GetCPPType() : TEXT("<missing>"));
+        return;
+    }
+
+    void* Address = NumProp->ContainerPtrToValuePtr<void>(Actor);
+    const int64 OldVal = NumProp->GetSignedIntPropertyValue(Address);
+    NumProp->SetIntPropertyValue(Address, PlannedTrials);
+    TrialCountSyncedActors.Add(Actor);
+    UE_LOG(LogTrialExport, Log,
+        TEXT("Config: %s.PointExperimentCount %lld -> %lld (from active_plan)"),
+        *Actor->GetName(), static_cast<long long>(OldVal), static_cast<long long>(PlannedTrials));
 }
