@@ -1,4 +1,5 @@
 #include "TrialExportLibrary.h"
+#include "TrialExportInternal.h"
 #include "ProbeTimingLibrary.h"
 #include "TrialWirelessSync.h"
 #include "Containers/StringConv.h"
@@ -37,7 +38,7 @@ public:
 };
 
 IMPLEMENT_MODULE(FTrialExportModule, TrialExport)
-DEFINE_LOG_CATEGORY_STATIC(LogTrialExport, Log, All);
+DEFINE_LOG_CATEGORY(LogTrialExport);
 
 namespace
 {
@@ -48,8 +49,7 @@ struct FSessionContextState
     FString StudentId;
     FString Phone;
     FString Group;
-    FString Module;
-    FString Phase;
+    TrialExport::FStage Stage;
     FString PendingEyeData;
 };
 
@@ -298,7 +298,9 @@ FString ExternalDirectory()
 }
 #endif
 
-FString ResolveExportDirectory()
+}
+
+FString TrialExport::ResolveExportDirectory()
 {
 #if PLATFORM_ANDROID
     const FString Base = ExternalDirectory();
@@ -307,6 +309,10 @@ FString ResolveExportDirectory()
     return FPaths::ProjectSavedDir() / TEXT("ExperimentData");
 #endif
 }
+
+namespace
+{
+using TrialExport::ResolveExportDirectory;
 
 bool AppendCsvRow(const FString& Filename, const FString& HeaderLine, const FString& RowLine, FString& OutFullPath, FString& OutDir)
 {
@@ -376,8 +382,8 @@ void SnapshotContext(FString& OutUid, FString& OutStudentId, FString& OutPhone, 
     OutStudentId = State.StudentId;
     OutPhone = State.Phone;
     OutGroup = State.Group;
-    OutModule = State.Module;
-    OutPhase = State.Phase;
+    OutModule = State.Stage.Module;
+    OutPhase = State.Stage.Phase;
     OutEye = State.PendingEyeData;
 }
 
@@ -575,8 +581,29 @@ void UTrialExportLibrary::SetExperimentStage(FString Module, FString Phase)
 {
     FSessionContextState& State = GetContextState();
     FScopeLock Lock(&State.Mutex);
-    State.Module = Module.TrimStartAndEnd();
-    State.Phase = Phase.TrimStartAndEnd();
+    State.Stage.Module = Module.TrimStartAndEnd();
+    State.Stage.Phase = Phase.TrimStartAndEnd();
+    ++State.Stage.Revision;
+}
+
+TrialExport::FStage TrialExport::ReadStage()
+{
+    FSessionContextState& State = GetContextState();
+    FScopeLock Lock(&State.Mutex);
+    return State.Stage;
+}
+
+void TrialExport::RestoreStageIfUnchanged(const FStage& Before)
+{
+    FSessionContextState& State = GetContextState();
+    FScopeLock Lock(&State.Mutex);
+    // Do not undo a later SetExperimentStage from a Blueprint or another world.
+    if (State.Stage.Revision == Before.Revision + 1)
+    {
+        State.Stage.Module = Before.Module;
+        State.Stage.Phase = Before.Phase;
+        ++State.Stage.Revision;
+    }
 }
 
 void UTrialExportLibrary::SetNextTrialEyeData(FString EyeDataPayload)
@@ -588,12 +615,12 @@ void UTrialExportLibrary::SetNextTrialEyeData(FString EyeDataPayload)
 
 void UTrialExportLibrary::ConfigureWirelessSync(FString ServerUrl, FString PairCode, bool bSaveToDevice)
 {
-    FTrialWirelessSync::Get().Configure(ServerUrl, PairCode, bSaveToDevice, ResolveExportDirectory());
+    FTrialWirelessSync::Get().Configure(ServerUrl, PairCode, bSaveToDevice, TrialExport::ResolveExportDirectory());
 }
 
 void UTrialExportLibrary::SyncAllTrialsToDesktop()
 {
-    FTrialWirelessSync::Get().SyncAllFiles(ResolveExportDirectory());
+    FTrialWirelessSync::Get().SyncAllFiles(TrialExport::ResolveExportDirectory());
 }
 
 bool UTrialExportLibrary::AppendDotProbeTrial(FString& Session, FString Series,

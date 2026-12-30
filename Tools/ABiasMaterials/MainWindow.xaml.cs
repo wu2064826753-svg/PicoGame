@@ -34,6 +34,8 @@ namespace ABiasMaterials
         private string loadedWorkspaceRoot;
         private TrialFilterSettings activeFilter = new TrialFilterSettings();
         private bool inExportMode;
+        private bool inParamsMode;
+        private int usbRefreshRevision;
         private int previewRevision;
         private int imageRevision;
         private string[] selectedImages = Array.Empty<string>();
@@ -56,12 +58,21 @@ namespace ABiasMaterials
         public MainWindow()
         {
             InitializeComponent();
+            WindowContent.SizeChanged += (s, e) =>
+            {
+                double width = e.NewSize.Width;
+                HeaderWordmark.Visibility = width < 1050 ? Visibility.Collapsed : Visibility.Visible;
+                NavigationStrip.MaxWidth = Math.Max(300, width - 460);
+                ParamsFooterButtons.MaxWidth = Math.Max(360, width - 265);
+            };
             Width = Math.Min(Width, SystemParameters.WorkArea.Width);
             Height = Math.Min(Height, SystemParameters.WorkArea.Height);
             StateChanged += (s, e) => UpdateWindowLayout();
             DpiChanged += (s, e) => ScheduleWindowLayoutUpdate();
             LocationChanged += (s, e) => ScheduleWindowLayoutUpdate();
             DestinationPath.Text = LocalInstallation.GetLibrary();
+            LoadExperimentConfig();
+            TimingPanel.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(RefreshTimeline));
             ExportDirBox.Text = LocalInstallation.GetExportWorkspace();
             PairCodeBox.Text = WirelessReceiverServer.GenerateRandomPairCode();
             SessionsGrid.ItemsSource = sessions;
@@ -754,24 +765,188 @@ namespace ABiasMaterials
 
         #endregion
 
+        #region Experiment parameters
+
+        private void LoadExperimentConfig()
+        {
+            foreach (string path in PicoAdbSync.ExperimentConfigPaths(DestinationPath.Text.Trim()))
+            {
+                if (ExperimentRuntimeConfig.TryLoad(path, out var config))
+                {
+                    DisplayExperimentConfig(config);
+                    return;
+                }
+            }
+            DisplayExperimentConfig(ExperimentRuntimeConfig.CreateDefaults());
+        }
+
+        private void DisplayExperimentConfig(ExperimentRuntimeConfig config)
+        {
+            ParamsEnabledCheck.IsChecked = config.Enabled;
+            FixationPointTime.Text = config.FixationPointTimeMs.ToString();
+            Interval1Min.Text = config.Interval1MinMs.ToString();
+            Interval1Max.Text = config.Interval1MaxMs.ToString();
+            CueTime.Text = config.CueTimeMs.ToString();
+            Interval2Min.Text = config.Interval2MinMs.ToString();
+            Interval2Max.Text = config.Interval2MaxMs.ToString();
+            TargetTime.Text = config.TargetTimeMs.ToString();
+            FeedbackTime.Text = config.FeedbackTimeMs.ToString();
+            ReactionTimeMsMin.Text = config.ReactionTimeMinMs.ToString();
+            ReactionTimeMsMax.Text = config.ReactionTimeMaxMs.ToString();
+            Series.Text = config.Series;
+            ExportSessionCheck.IsChecked = config.ExportSession;
+            Module.SelectedValue = config.Module;
+            Phase.SelectedValue = config.Phase;
+            UpdateTimeline(config);
+        }
+
+        private static int ReadMilliseconds(TextBox box)
+        {
+            return int.TryParse(box.Text.Trim(), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int value) ? value : -1;
+        }
+
+        private ExperimentRuntimeConfig ReadExperimentConfig()
+        {
+            return new ExperimentRuntimeConfig
+            {
+                Enabled = ParamsEnabledCheck.IsChecked == true,
+                FixationPointTimeMs = ReadMilliseconds(FixationPointTime),
+                Interval1MinMs = ReadMilliseconds(Interval1Min),
+                Interval1MaxMs = ReadMilliseconds(Interval1Max),
+                CueTimeMs = ReadMilliseconds(CueTime),
+                Interval2MinMs = ReadMilliseconds(Interval2Min),
+                Interval2MaxMs = ReadMilliseconds(Interval2Max),
+                TargetTimeMs = ReadMilliseconds(TargetTime),
+                FeedbackTimeMs = ReadMilliseconds(FeedbackTime),
+                ReactionTimeMinMs = ReadMilliseconds(ReactionTimeMsMin),
+                ReactionTimeMaxMs = ReadMilliseconds(ReactionTimeMsMax),
+                Series = Series.Text,
+                ExportSession = ExportSessionCheck.IsChecked == true,
+                Module = Module.SelectedValue as string,
+                Phase = Phase.SelectedValue as string
+            };
+        }
+
+        private void RefreshTimeline(object sender, TextChangedEventArgs args)
+        {
+            UpdateTimeline(ReadExperimentConfig());
+        }
+
+        private void UpdateTimeline(ExperimentRuntimeConfig config)
+        {
+            string Duration(int ms) => ms >= 0 && ms <= 60000 ? $"{ms}ms" : "—";
+            string Range(int min, int max) => min >= 0 && min <= max && max <= 30000 ? $"{min}~{max}ms" : "—";
+            Timeline1.Text = Duration(config.FixationPointTimeMs);
+            Timeline2.Text = Range(config.Interval1MinMs, config.Interval1MaxMs);
+            Timeline3.Text = Duration(config.CueTimeMs);
+            Timeline4.Text = Range(config.Interval2MinMs, config.Interval2MaxMs);
+            Timeline5.Text = Duration(config.TargetTimeMs);
+            Timeline6.Text = Duration(config.FeedbackTimeMs);
+            TimelineSummary.Text = config.FormatTimelineSummary();
+            TimingHint.Text = config.ValidateTiming(out string error)
+                ? "作答时限可填 50～60000 ms，其余计时项可填 0～30000 ms。"
+                : error;
+        }
+
+        private void ResetExperimentConfig(object sender, RoutedEventArgs args)
+        {
+            if (IsBusy) return;
+            DisplayExperimentConfig(ExperimentRuntimeConfig.CreateDefaults());
+            SetStatus("已恢复默认参数。保存或推送后生效。");
+        }
+
+        private async void SaveExperimentConfig(object sender, RoutedEventArgs args)
+        {
+            await ApplyExperimentConfigAsync(false);
+        }
+
+        private async void PushExperimentConfig(object sender, RoutedEventArgs args)
+        {
+            await ApplyExperimentConfigAsync(true);
+        }
+
+        private async Task ApplyExperimentConfigAsync(bool push)
+        {
+            if (IsBusy) return;
+            var config = ReadExperimentConfig();
+            if (!config.Validate(out string error))
+            {
+                SetStatus(error, true);
+                return;
+            }
+            Series.Text = config.Series;
+            var device = ParamsDeviceCombo.SelectedItem as PicoDeviceInfo;
+            if (push && device?.IsReady != true)
+            {
+                SetStatus("请选择已授权的 PICO 设备，连接后点击刷新。", true);
+                return;
+            }
+
+            string library = DestinationPath.Text.Trim();
+            string operation = "保存本地实验参数";
+            Exception permissionError = null;
+            SetPushBusy(true);
+            SetStatus("正在保存本地实验参数…");
+            try
+            {
+                await Task.Run(() => PicoAdbSync.WriteLocalExperimentConfig(library, config));
+                if (push)
+                {
+                    operation = "推送实验参数到 PICO";
+                    SetStatus($"已保存本地参数，正在推送到 {device.Serial}…");
+                    await Task.Run(() => PicoAdbSync.PushExperimentConfig(
+                        PicoAdbSync.LocateAdb(LocalInstallation.GetCustomAdbPath()), device.Serial, config));
+                    SetStatus($"已保存并推送到 {device.Serial}。请重开头显实验。", success: true);
+                }
+                else
+                {
+                    SetStatus("实验参数已保存到本地。" + config.FormatTimelineSummary(), success: true);
+                }
+            }
+            catch (Exception ex)
+            {
+                permissionError = ex;
+                SetStatus($"{operation}失败：{ex.Message}", true);
+            }
+            finally
+            {
+                SetPushBusy(false);
+            }
+            PromptForPermissionIfNeeded(operation, permissionError);
+        }
+
+        #endregion
+
         #region PICO Data Export Workspace
 
         private async void ToggleExportWorkspace(object sender, RoutedEventArgs args)
         {
             bool showExport = sender == ExportModeButton;
-            if (IsBusy || showExport == inExportMode) return;
+            bool showParams = sender == ParamsNavButton;
+            if (IsBusy || (showExport == inExportMode && showParams == inParamsMode)) return;
             inExportMode = showExport;
-            ImportWorkspaceGrid.Visibility = inExportMode ? Visibility.Collapsed : Visibility.Visible;
-            ExportWorkspaceGrid.Visibility = inExportMode ? Visibility.Visible : Visibility.Collapsed;
-            ImportFooterButtons.Visibility = inExportMode ? Visibility.Collapsed : Visibility.Visible;
-            ExportFooterButtons.Visibility = inExportMode ? Visibility.Visible : Visibility.Collapsed;
+            inParamsMode = showParams;
 
-            ImportNavButton.SetResourceReference(StyleProperty, inExportMode ? "NavPillButton" : "NavPillButtonActive");
-            ExportModeButton.SetResourceReference(StyleProperty, inExportMode ? "NavPillButtonActive" : "NavPillButton");
-            HeaderTitle.Text = inExportMode ? "PICO 实验数据导出" : "ABias 实验材料";
-            HeaderSubtitle.Text = inExportMode
+            void ShowPage(Button nav, Grid workspace, FrameworkElement footer, bool active)
+            {
+                workspace.Visibility = footer.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                nav.SetResourceReference(StyleProperty, active ? "NavPillButtonActive" : "NavPillButton");
+            }
+            ShowPage(ImportNavButton, ImportWorkspaceGrid, ImportFooterButtons, !showExport && !showParams);
+            ShowPage(ParamsNavButton, ParamsWorkspaceGrid, ParamsFooterButtons, showParams);
+            ShowPage(ExportModeButton, ExportWorkspaceGrid, ExportFooterButtons, showExport);
+            HeaderTitle.Text = showParams ? "点探测实验参数" : showExport ? "PICO 实验数据导出" : "ABias 实验材料";
+            HeaderSubtitle.Text = showParams ? "调整试次计时、有效反应时与场次标签" : showExport
                 ? "接收实验数据，对齐被试并导出 Excel"
                 : "导入试次表与刺激图片，配置 PICO 出题计划";
+
+            if (showParams)
+            {
+                SetStatus("可保存到本地或通过 USB 推送到所选头显。");
+                await RefreshUsbDevicesAsync();
+                return;
+            }
 
             if (inExportMode)
             {
@@ -979,50 +1154,51 @@ namespace ABiasMaterials
 
         private async Task RefreshUsbDevicesAsync()
         {
-            string adbPath = PicoAdbSync.LocateAdb(LocalInstallation.GetCustomAdbPath());
-            if (adbPath == null)
-            {
-                detectedDevices.Clear();
-                UsbDeviceCombo.ItemsSource = null;
-                UsbStatusHint.Text = "未找到 adb.exe。请将精简 adb 放入同目录 adb 文件夹，或点击右上「指定 adb」。";
-                PullUsbButton.IsEnabled = false;
-                PushWirelessCfgButton.IsEnabled = false;
-                return;
-            }
-
-            UsbStatusHint.Text = "正在检测 USB 连接的 PICO 头显…";
+            if (IsBusy) return;
+            int revision = ++usbRefreshRevision;
+            string previousSerial = (ParamsDeviceCombo.SelectedItem as PicoDeviceInfo)?.Serial;
+            detectedDevices.Clear();
+            UsbDeviceCombo.ItemsSource = null;
+            ParamsDeviceCombo.ItemsSource = null;
+            PullUsbButton.IsEnabled = PushWirelessCfgButton.IsEnabled = false;
+            ParamsDeviceHint.Text = UsbStatusHint.Text = "正在检测 USB 连接的 PICO 头显…";
             try
             {
+                string adbPath = PicoAdbSync.LocateAdb(LocalInstallation.GetCustomAdbPath());
+                if (adbPath == null)
+                {
+                    ParamsDeviceHint.Text = UsbStatusHint.Text = "未找到 adb.exe。请将 adb 放入同目录 adb 文件夹，或点击「指定 adb」。";
+                    return;
+                }
+
                 var devices = await Task.Run(() => PicoAdbSync.ListDevices(adbPath));
+                if (revision != usbRefreshRevision) return;
                 detectedDevices = devices;
                 UsbDeviceCombo.ItemsSource = devices.Select(d => d.DisplayText).ToList();
                 if (devices.Count > 0) UsbDeviceCombo.SelectedIndex = 0;
+                ParamsDeviceCombo.DisplayMemberPath = nameof(PicoDeviceInfo.DisplayText);
+                ParamsDeviceCombo.ItemsSource = devices;
+                ParamsDeviceCombo.SelectedItem = devices.FirstOrDefault(d => d.Serial == previousSerial)
+                    ?? devices.FirstOrDefault(d => d.IsReady) ?? devices.FirstOrDefault();
 
-                var readyCount = devices.Count(d => d.IsReady);
+                int readyCount = devices.Count(d => d.IsReady);
+                PullUsbButton.IsEnabled = PushWirelessCfgButton.IsEnabled = readyCount > 0;
                 if (readyCount > 0)
                 {
+                    ParamsDeviceHint.Text = $"已就绪 {readyCount} 台设备，请核对所选头显。";
                     UsbStatusHint.Text = $"已就绪 {readyCount} 台设备（ADB: {Path.GetFileName(adbPath)}）。点击下方按钮增量拉取。";
-                    PullUsbButton.IsEnabled = true;
-                    PushWirelessCfgButton.IsEnabled = true;
-                }
-                else if (devices.Count > 0)
-                {
-                    UsbStatusHint.Text = "检测到设备但未授权 USB 调试。请戴上头显在弹窗中点「始终允许调试」，然后刷新。";
-                    PullUsbButton.IsEnabled = false;
-                    PushWirelessCfgButton.IsEnabled = false;
                 }
                 else
                 {
-                    UsbStatusHint.Text = $"未检测到 PICO（已找到 ADB）。请用数据线连接头显并开启 USB 调试。";
-                    PullUsbButton.IsEnabled = false;
-                    PushWirelessCfgButton.IsEnabled = false;
+                    ParamsDeviceHint.Text = UsbStatusHint.Text = devices.Count == 0
+                        ? "未检测到 PICO。请用数据线连接头显并开启 USB 调试。"
+                        : "设备未就绪。请戴上头显允许 USB 调试，然后刷新。";
                 }
             }
             catch (Exception ex)
             {
-                UsbStatusHint.Text = $"检测设备失败：{ex.Message}";
-                PullUsbButton.IsEnabled = false;
-                PushWirelessCfgButton.IsEnabled = false;
+                if (revision != usbRefreshRevision) return;
+                ParamsDeviceHint.Text = UsbStatusHint.Text = $"检测设备失败：{ex.Message}";
             }
         }
 
@@ -1057,7 +1233,10 @@ namespace ABiasMaterials
             bool busy = IsBusy;
             BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             ImportNavButton.IsEnabled = !busy;
+            ParamsNavButton.IsEnabled = !busy;
             ExportModeButton.IsEnabled = !busy;
+            ParamsWorkspaceGrid.IsEnabled = !busy;
+            ParamsFooterButtons.IsEnabled = !busy;
         }
 
         private async void PullFromPicoUsb(object sender, RoutedEventArgs args)

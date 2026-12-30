@@ -239,6 +239,94 @@ namespace ABiasMaterials
             }
         }
 
+        public static void PushExperimentConfig(string adbPath, string deviceSerial, ExperimentRuntimeConfig config)
+        {
+            string device = DeviceArgument(deviceSerial);
+            byte[] bytes = config.SerializeUtf8NoBom();
+            string remote = RemoteExperimentDir + "/" + ExperimentRuntimeConfig.FileName;
+            string staging = remote + ".tmp";
+            string preferredDir = Path.GetDirectoryName(LocalInstallation.ExperimentConfigPath);
+            string tempFile = WriteTempFileWithFallback(
+                "abias_experiment_config_" + Guid.NewGuid().ToString("N") + ".json", bytes, preferredDir);
+            try
+            {
+                var mkdir = RunAdb(adbPath, $"{device}shell \"mkdir -p '{RemoteExperimentDir}'\"", 10000);
+                if (mkdir.ExitCode != 0)
+                    throw new IOException($"创建头显实验目录失败：{FormatAdbError(mkdir)}");
+                var push = RunAdb(adbPath, $"{device}push \"{tempFile}\" \"{staging}\"", 15000);
+                if (push.ExitCode != 0)
+                    throw new IOException($"传输实验参数失败：{FormatAdbError(push)}");
+                string commit = $"[ -f '{staging}' ] && [ -s '{staging}' ] && [ ! -d '{remote}' ] && mv -f '{staging}' '{remote}'";
+                var result = RunAdb(adbPath, $"{device}shell \"{commit}\"", 10000);
+                if (result.ExitCode != 0)
+                    throw new IOException($"校验或替换头显实验参数失败：{FormatAdbError(result)}");
+            }
+            finally
+            {
+                TryDeleteTempFile(tempFile);
+            }
+        }
+
+        private static string FindExperimentProject(string library)
+        {
+            if (library != null)
+            {
+                var folder = new DirectoryInfo(library);
+                if (folder.Name.Equals("ABiasDatasets", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(folder.Parent?.Name, "Saved", StringComparison.OrdinalIgnoreCase))
+                    return folder.Parent.Parent?.FullName;
+            }
+            foreach (string start in new[] { library, AppDomain.CurrentDomain.BaseDirectory, Environment.CurrentDirectory })
+            {
+                if (start == null) continue;
+                for (var folder = new DirectoryInfo(start); folder != null; folder = folder.Parent)
+                    if (File.Exists(Path.Combine(folder.FullName, "ABias_Environment.uproject")))
+                        return folder.FullName;
+            }
+            return null;
+        }
+
+        internal static IEnumerable<string> ExperimentConfigPaths(string datasetRootDir)
+        {
+            yield return LocalInstallation.ExperimentConfigPath;
+            string library = null;
+            if (!string.IsNullOrWhiteSpace(datasetRootDir) && Path.IsPathRooted(datasetRootDir))
+            {
+                library = Path.GetFullPath(datasetRootDir);
+                yield return Path.Combine(library, ExperimentRuntimeConfig.FileName);
+            }
+            string project = FindExperimentProject(library);
+            if (project != null)
+                yield return Path.Combine(project, "Saved", "ExperimentData", ExperimentRuntimeConfig.FileName);
+        }
+
+        public static void WriteLocalExperimentConfig(string datasetRootDir, ExperimentRuntimeConfig config)
+        {
+            byte[] bytes = config.SerializeUtf8NoBom();
+            var failures = new List<Exception>();
+            foreach (string path in ExperimentConfigPaths(datasetRootDir).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                string directory = Path.GetDirectoryName(path);
+                string temp = Path.Combine(directory, ".experiment_config_" + Guid.NewGuid().ToString("N") + ".tmp");
+                try
+                {
+                    Directory.CreateDirectory(directory);
+                    File.WriteAllBytes(temp, bytes);
+                    if (File.Exists(path)) File.Replace(temp, path, null);
+                    else File.Move(temp, path);
+                }
+                catch (Exception ex) when (MaterialImporter.IsFileError(ex))
+                {
+                    failures.Add(new IOException($"无法保存 {path}：{ex.Message}", ex));
+                }
+                finally
+                {
+                    TryDeleteTempFile(temp);
+                }
+            }
+            if (failures.Count > 0) throw new AggregateException("部分本地配置未能写入，请检查保存目录。", failures);
+        }
+
         public static void WriteActivePlanFile(string datasetRootDir, LocalDatasetEntry dataset, DotProbeActivePlan plan)
         {
             if (string.IsNullOrWhiteSpace(datasetRootDir))

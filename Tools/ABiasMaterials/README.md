@@ -23,6 +23,14 @@ Windows 上双击 [ABiasMaterials.exe](Release/ABiasMaterials.exe) 即可打开�
 - 选择「表格文件（XLSX / CSV）」可预览第一张非空工作表或 UTF-8 CSV 的全部列。原文件按原名保存在材料库的 `Inbox/CSV`。
 - 选择「图片文件」可多选 PNG、JPG、JPEG，保存在材料库的 `Inbox/Images`。图片长宽最高为 4096 像素。
 
+## 调整实验参数并下发 PICO（Params | 实验参数）
+
+点击顶栏中间的「Params | 实验参数」可调整点探测 12 个核心参数与阶段标签，实时预览单试次时间轴：
+
+1. **试次计时（ms）**：注视点时长（`FixationPointTime`）、间隔 1 上下限（`Interval1Min/Max`）、情绪面孔时长（`CueTime`）、间隔 2 上下限（`Interval2Min/Max`）、目标作答时限（`TargetTime`）、反馈时长（`FeedbackTime`）。下限与上限填相同数值即为固定时长。
+2. **有效 RT 判定与场次标签**：头显端最小/最大有效 RT（`ReactionTimeMsMin/Max`）、系列名（`Series`）、是否导出本场 CSV（`ExportSession`）、以及写入头显原始 CSV 的模块（前测/训练/后测）与阶段（练习/正式）。
+3. **保存与下发**：点击「仅保存到本地（编辑器测试）」同步写入材料库、`Saved/ExperimentData/experiment_config.json` 与本机记忆目录；点击「一键推送实验参数到 PICO（USB）」原子推送到头显 `/sdcard/Android/data/com.abias.picogame/files/ExperimentData/experiment_config.json`，重开一次头显实验即刻生效。
+
 ## 导出 PICO 实验数据（USB + 局域网无线）
 
 点击窗口顶栏中间的「数据导出」进入数据导出工作台，点击「材料导入」可切回导入界面。无需安装 Python 或整套 Android SDK。

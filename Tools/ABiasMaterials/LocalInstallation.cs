@@ -11,6 +11,7 @@ namespace ABiasMaterials
         private static readonly string UserData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ABiasMaterials");
         private static readonly string SettingsPath = Path.Combine(UserData, "library.txt");
+        internal static string ExperimentConfigPath => Path.Combine(UserData, ExperimentRuntimeConfig.FileName);
         private static readonly string ExportSettingsPath = Path.Combine(UserData, "export_dir.txt");
 
         private static readonly string AdbSettingsPath = Path.Combine(UserData, "adb_path.txt");

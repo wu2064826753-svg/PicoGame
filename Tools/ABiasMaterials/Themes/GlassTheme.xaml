@@ -390,7 +390,7 @@
     <Style x:Key="NavPillButtonActive" TargetType="Button" BasedOn="{StaticResource NavPillButton}">
         <Setter Property="Background" Value="#403A2A16" />
         <Setter Property="BorderBrush" Value="#6BC67A28" />
-        <Setter Property="Foreground" Value="#FFE0A3" />
+        <Setter Property="Foreground" Value="#F5C478" />
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="#5C3A2A16" />

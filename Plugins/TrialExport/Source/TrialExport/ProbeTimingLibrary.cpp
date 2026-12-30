@@ -1,4 +1,5 @@
 #include "ProbeTimingLibrary.h"
+#include "TrialConfigSubsystem.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/WidgetComponent.h"
@@ -80,7 +81,11 @@ bool ChestRayClear(AActor* Enemy, AActor* LeftDoor, AActor* RightDoor)
 
 void UProbeTimingLibrary::ConfigureProbeTick(AActor* Manager)
 {
-    if (IsValid(Manager)) Manager->SetTickGroup(TG_PostUpdateWork);
+    if (IsValid(Manager))
+    {
+        UTrialConfigSubsystem::EnsureAppliedForWorld(Manager->GetWorld());
+        Manager->SetTickGroup(TG_PostUpdateWork);
+    }
 }
 
 bool UProbeTimingLibrary::IsProbeChestVisible(AActor* Enemy, AActor* LeftDoor, AActor* RightDoor,

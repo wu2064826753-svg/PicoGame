@@ -68,7 +68,7 @@
                         </Border>
                         <StackPanel VerticalAlignment="Center">
                             <DockPanel>
-                                <TextBlock Text="A B I A S  ·  L A B" FontFamily="Segoe UI" FontSize="10.5"
+                                <TextBlock x:Name="HeaderWordmark" Text="A B I A S  ·  L A B" FontFamily="Segoe UI" FontSize="10.5"
                                            Foreground="#D4F6F2EA" VerticalAlignment="Center" Margin="0,2,12,0" />
                                 <TextBlock x:Name="HeaderTitle" Text="ABias 实验材料" Style="{StaticResource Heading}"
                                            FontSize="15.5" Foreground="#F6F2EA" TextTrimming="CharacterEllipsis" />
@@ -77,13 +77,22 @@
                                        FontSize="11.5" Foreground="#DDF6F2EA" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </DockPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Viewbox Grid.Column="1" x:Name="NavigationStrip" StretchDirection="DownOnly" VerticalAlignment="Center">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="ImportNavButton" Click="ToggleExportWorkspace" AutomationProperties.Name="Import | 材料导入"
                                 Style="{StaticResource NavPillButtonActive}" WindowChrome.IsHitTestVisibleInChrome="True">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Import" FontFamily="Segoe UI" FontWeight="SemiBold" />
                                 <Border Style="{StaticResource NavDivider}" />
                                 <TextBlock Text="材料导入" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ParamsNavButton" Click="ToggleExportWorkspace" AutomationProperties.Name="Params | 实验参数"
+                                Style="{StaticResource NavPillButton}" WindowChrome.IsHitTestVisibleInChrome="True" Margin="6,0,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Params" FontFamily="Segoe UI" FontWeight="SemiBold" />
+                                <Border Style="{StaticResource NavDivider}" />
+                                <TextBlock Text="实验参数" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="ExportModeButton" Click="ToggleExportWorkspace" AutomationProperties.Name="Export | 数据导出"
@@ -94,7 +103,8 @@
                                 <TextBlock Text="数据导出" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
+                      </StackPanel>
+                    </Viewbox>
                     <Viewbox Grid.Column="2" StretchDirection="DownOnly" HorizontalAlignment="Right" VerticalAlignment="Center">
                       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="ThemeBackdropButton" Style="{StaticResource WindowCaptionButton}" Click="ToggleBackdrop"
@@ -317,6 +327,222 @@
                     </ListBox>
                 </Grid>
             </Grid>
+            <Grid x:Name="ParamsWorkspaceGrid" Grid.Row="1" Margin="28,24" Visibility="Collapsed">
+                <Grid.Resources>
+                    <Style x:Key="TimelinePill" TargetType="Border" BasedOn="{StaticResource GlassGroup}">
+                        <Setter Property="CornerRadius" Value="22" />
+                        <Setter Property="Padding" Value="12,5" />
+                        <Setter Property="MinWidth" Value="98" />
+                    </Style>
+                    <Style x:Key="TimelineArrow" TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+                        <Setter Property="Margin" Value="5,0" />
+                        <Setter Property="FontSize" Value="18" />
+                    </Style>
+                    <Style x:Key="TimeInput" TargetType="ContentControl">
+                        <Setter Property="Margin" Value="5,0" />
+                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ContentControl">
+                                    <StackPanel>
+                                        <TextBlock Text="{TemplateBinding Tag}" Margin="0,0,0,5" />
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="ms" Style="{StaticResource Hint}" Margin="6,0,0,0" />
+                                            <ContentPresenter />
+                                        </DockPanel>
+                                    </StackPanel>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Grid.Resources>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="18" />
+                    <RowDefinition />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="1.08*" />
+                </Grid.ColumnDefinitions>
+                <ContentControl Grid.ColumnSpan="3" Style="{StaticResource GlassCard}" Padding="16,10">
+                    <Viewbox StretchDirection="DownOnly">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Style="{StaticResource TimelinePill}">
+                            <StackPanel>
+                                <TextBlock Text="注视点" Style="{StaticResource Hint}" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="Timeline1" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="›" Style="{StaticResource TimelineArrow}" />
+                        <Border Style="{StaticResource TimelinePill}">
+                            <StackPanel>
+                                <TextBlock Text="间隔 1" Style="{StaticResource Hint}" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="Timeline2" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="›" Style="{StaticResource TimelineArrow}" />
+                        <Border Style="{StaticResource TimelinePill}">
+                            <StackPanel>
+                                <TextBlock Text="情绪面孔" Style="{StaticResource Hint}" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="Timeline3" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="›" Style="{StaticResource TimelineArrow}" />
+                        <Border Style="{StaticResource TimelinePill}">
+                            <StackPanel>
+                                <TextBlock Text="间隔 2" Style="{StaticResource Hint}" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="Timeline4" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="›" Style="{StaticResource TimelineArrow}" />
+                        <Border Style="{StaticResource TimelinePill}">
+                            <StackPanel>
+                                <TextBlock Text="作答限时" Style="{StaticResource Hint}" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="Timeline5" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="›" Style="{StaticResource TimelineArrow}" />
+                        <Border Style="{StaticResource TimelinePill}">
+                            <StackPanel>
+                                <TextBlock Text="反馈" Style="{StaticResource Hint}" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="Timeline6" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <Border Width="1" Height="30" Background="{StaticResource GroupRim}" Margin="16,0" />
+                        <TextBlock x:Name="TimelineSummary" Style="{StaticResource Subheading}" />
+                      </StackPanel>
+                    </Viewbox>
+                </ContentControl>
+                <ContentControl Grid.Row="2" Style="{StaticResource GlassCard}" Padding="6,12,4,12">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="TimingPanel" Margin="12,4,10,4">
+                            <DockPanel Margin="0,0,0,12">
+                                <Ellipse Style="{StaticResource HeaderDot}" />
+                                <TextBlock Text="试次计时参数" Style="{StaticResource Heading}" />
+                            </DockPanel>
+                            <Border Style="{StaticResource GlassGroup}">
+                                <StackPanel>
+                                    <TextBlock Text="呈现与响应时长" Style="{StaticResource Subheading}" Margin="4,0,0,10" />
+                                    <UniformGrid Columns="2">
+                                        <ContentControl Tag="注视点时长" Style="{StaticResource TimeInput}">
+                                            <TextBox x:Name="FixationPointTime" AutomationProperties.Name="注视点时长（毫秒）" />
+                                        </ContentControl>
+                                        <ContentControl Tag="情绪面孔时长" Style="{StaticResource TimeInput}">
+                                            <TextBox x:Name="CueTime" AutomationProperties.Name="情绪面孔时长（毫秒）" />
+                                        </ContentControl>
+                                        <ContentControl Tag="目标作答时限" Style="{StaticResource TimeInput}" Margin="5,10,5,0">
+                                            <TextBox x:Name="TargetTime" AutomationProperties.Name="目标作答时限（毫秒）" />
+                                        </ContentControl>
+                                        <ContentControl Tag="反馈时长" Style="{StaticResource TimeInput}" Margin="5,10,5,0">
+                                            <TextBox x:Name="FeedbackTime" AutomationProperties.Name="反馈时长（毫秒）" />
+                                        </ContentControl>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource GlassGroup}" Margin="0,12,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="随机间隔范围" Style="{StaticResource Subheading}" Margin="4,0,0,10" />
+                                    <UniformGrid Columns="2">
+                                        <ContentControl Tag="间隔 1 下限" Style="{StaticResource TimeInput}">
+                                            <TextBox x:Name="Interval1Min" AutomationProperties.Name="间隔 1 下限（毫秒）" />
+                                        </ContentControl>
+                                        <ContentControl Tag="间隔 1 上限" Style="{StaticResource TimeInput}">
+                                            <TextBox x:Name="Interval1Max" AutomationProperties.Name="间隔 1 上限（毫秒）" />
+                                        </ContentControl>
+                                        <ContentControl Tag="间隔 2 下限" Style="{StaticResource TimeInput}" Margin="5,10,5,0">
+                                            <TextBox x:Name="Interval2Min" AutomationProperties.Name="间隔 2 下限（毫秒）" />
+                                        </ContentControl>
+                                        <ContentControl Tag="间隔 2 上限" Style="{StaticResource TimeInput}" Margin="5,10,5,0">
+                                            <TextBox x:Name="Interval2Max" AutomationProperties.Name="间隔 2 上限（毫秒）" />
+                                        </ContentControl>
+                                    </UniformGrid>
+                                    <TextBlock Style="{StaticResource Hint}" Margin="5,10,5,0" Text="下限与上限填成相同数字即为固定时长" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="TimingHint" Style="{StaticResource Hint}" Margin="4,10,4,0" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </ContentControl>
+                <ContentControl Grid.Row="2" Grid.Column="2" Style="{StaticResource GlassCard}" Padding="6,12,4,12">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="12,4,10,4">
+                            <Border Style="{StaticResource GlassGroup}">
+                                <StackPanel>
+                                    <TextBlock Text="头显有效 RT 判定" Style="{StaticResource Subheading}" Margin="4,0,0,8" />
+                                    <UniformGrid Columns="2">
+                                        <ContentControl Tag="最小有效 RT" Style="{StaticResource TimeInput}">
+                                            <TextBox x:Name="ReactionTimeMsMin" AutomationProperties.Name="最小有效 RT（毫秒）" />
+                                        </ContentControl>
+                                        <ContentControl Tag="最大有效 RT" Style="{StaticResource TimeInput}">
+                                            <TextBox x:Name="ReactionTimeMsMax" AutomationProperties.Name="最大有效 RT（毫秒）" />
+                                        </ContentControl>
+                                    </UniformGrid>
+                                    <TextBlock Style="{StaticResource Hint}" Margin="5,8,5,0"
+                                               Text="实际有效上限同时不超作答时限；此项改变头显落盘 ValidRT 判定，与导出页的桌面筛选相互独立。" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource GlassGroup}" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="场次与阶段标签" Style="{StaticResource Subheading}" />
+                                    <CheckBox x:Name="ParamsEnabledCheck" Content="启用外部参数覆写" Margin="0,8,0,0" />
+                                    <TextBlock Text="推送后头显将恢复使用游戏内置默认值" Margin="0,5,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsChecked, ElementName=ParamsEnabledCheck}" Value="False">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <WrapPanel Margin="0,9,0,0">
+                                        <StackPanel Width="187" Margin="0,0,14,0">
+                                            <TextBlock Text="实验系列名" Margin="0,0,0,4" />
+                                            <TextBox x:Name="Series" AutomationProperties.Name="实验系列名" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="ExportSessionCheck" Content="开启头显 CSV 导出" Margin="0,23,0,0" VerticalAlignment="Center" />
+                                    </WrapPanel>
+                                    <UniformGrid Columns="2" Margin="0,9,0,0">
+                                        <StackPanel Margin="0,0,5,0">
+                                            <TextBlock Text="实验模块" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="Module" AutomationProperties.Name="实验模块" SelectedValuePath="Tag" Padding="7,4">
+                                                <ComboBoxItem Tag="" Content="留空（导出时再填）" />
+                                                <ComboBoxItem Tag="前测" Content="前测" />
+                                                <ComboBoxItem Tag="训练" Content="训练" />
+                                                <ComboBoxItem Tag="后测" Content="后测" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Margin="5,0,0,0">
+                                            <TextBlock Text="实验阶段" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="Phase" AutomationProperties.Name="实验阶段" SelectedValuePath="Tag" Padding="7,4">
+                                                <ComboBoxItem Tag="" Content="留空（导出时再填）" />
+                                                <ComboBoxItem Tag="练习" Content="练习" />
+                                                <ComboBoxItem Tag="正式" Content="正式" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource GlassGroup}" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="指定 adb" Click="ChooseCustomAdb" Style="{StaticResource CompactGlassButton}" Margin="5,0,0,0" />
+                                        <Button DockPanel.Dock="Right" Content="刷新" Click="RefreshUsbDevices" Style="{StaticResource CompactGlassButton}" />
+                                        <TextBlock Text="推送到 PICO 头显（USB）" Style="{StaticResource Subheading}" TextWrapping="Wrap" />
+                                    </DockPanel>
+                                    <ComboBox x:Name="ParamsDeviceCombo" Margin="0,7,0,0" Padding="7,5" MinHeight="32" AutomationProperties.Name="参数推送设备" />
+                                    <TextBlock x:Name="ParamsDeviceHint" Style="{StaticResource Hint}" Margin="0,6,0,0" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,0" Text="写入 PICO 后重开一次头显实验生效（ExperimentData/experiment_config.json）" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </ContentControl>
+            </Grid>
             <Grid x:Name="ExportWorkspaceGrid" Grid.Row="1" Margin="28,24" Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="362" />
@@ -523,6 +749,14 @@
                     <StackPanel x:Name="ImportFooterButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="OpenResult" Content="打开保存位置" Click="OpenSavedFolder" Style="{StaticResource GhostGlassButton}" IsEnabled="False" Margin="12,0,0,0" />
                     </StackPanel>
+                    <Viewbox x:Name="ParamsFooterButtons" DockPanel.Dock="Right" StretchDirection="DownOnly"
+                             VerticalAlignment="Center" Visibility="Collapsed" Margin="12,0,0,0">
+                      <StackPanel Orientation="Horizontal">
+                        <Button Content="恢复出厂默认" Click="ResetExperimentConfig" Style="{StaticResource GhostGlassButton}" />
+                        <Button Content="仅保存到本地（编辑器测试）" Click="SaveExperimentConfig" Style="{StaticResource GhostGlassButton}" Margin="8,0,0,0" />
+                        <Button Content="一键推送实验参数到 PICO（USB）" Click="PushExperimentConfig" Style="{StaticResource FooterPrimaryButton}" Margin="8,0,0,0" />
+                      </StackPanel>
+                    </Viewbox>
                     <StackPanel x:Name="ExportFooterButtons" DockPanel.Dock="Right" Orientation="Horizontal"
                                 VerticalAlignment="Center" Visibility="Collapsed" Margin="12,0,0,0">
                         <Button Content="导出选中（单场独立 Excel）" Click="ExportSelectedSingleExcels" Style="{StaticResource FooterPrimaryButton}" />
