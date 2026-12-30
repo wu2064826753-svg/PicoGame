@@ -21,6 +21,7 @@ namespace ABiasMaterials
     {
         private bool ready;
         private bool importing;
+        private bool pushBusy;
         private bool exportBusy;
         private bool changingAllSelections;
         private bool exportWorkspaceLoaded;
@@ -56,6 +57,7 @@ namespace ABiasMaterials
 
             ready = true;
             Mode.SelectedIndex = 0;
+            ReloadPublishedDatasets();
         }
 
         private ImportMode CurrentMode => (ImportMode)Math.Max(0, Mode.SelectedIndex);
@@ -93,7 +95,14 @@ namespace ABiasMaterials
                 return;
 
             CsvPath.Text = dialog.FileName;
-            if (string.IsNullOrWhiteSpace(ImageRootPath.Text))
+            string controlListRoot = FindControlListRoot(dialog.FileName);
+            if (controlListRoot != null)
+            {
+                if (string.IsNullOrWhiteSpace(ImageRootPath.Text) ||
+                    !IsPathInsideOrEqual(ImageRootPath.Text, controlListRoot))
+                    ImageRootPath.Text = controlListRoot;
+            }
+            else if (string.IsNullOrWhiteSpace(ImageRootPath.Text))
             {
                 var parent = Directory.GetParent(dialog.FileName)?.Parent;
                 if (parent != null)
@@ -140,6 +149,7 @@ namespace ABiasMaterials
                 return;
             DestinationPath.Text = selection;
             TryRememberDestination();
+            ReloadPublishedDatasets();
             UpdateImportButton();
         }
 
@@ -296,6 +306,8 @@ namespace ABiasMaterials
                 savedFolder = outcome.DirectoryPath;
                 OpenResult.IsEnabled = true;
                 TryRememberDestination();
+                if (request.Mode == ImportMode.Dataset)
+                    ReloadPublishedDatasets(outcome.DirectoryPath);
                 string details = request.Mode == ImportMode.Dataset ? $"{outcome.TrialCount} 条试次，{outcome.ImageCount} 张图片" :
                     request.Mode == ImportMode.Csv ? $"1 份 CSV，{outcome.TrialCount} 行" : $"{outcome.ImageCount} 张图片";
                 SetStatus($"已导入 {details}。可打开保存位置查看。");
@@ -349,13 +361,232 @@ namespace ABiasMaterials
                 "修改材料", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
+        private static string FindControlListRoot(string csvPath)
+        {
+            try
+            {
+                string directory = Path.GetDirectoryName(Path.GetFullPath(csvPath));
+                while (!string.IsNullOrEmpty(directory))
+                {
+                    string name = Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    if (string.Equals(name, "ControlList", StringComparison.OrdinalIgnoreCase))
+                        return directory;
+                    directory = Path.GetDirectoryName(directory);
+                }
+            }
+            catch (Exception ex) when (MaterialImporter.IsFileError(ex))
+            {
+            }
+            return null;
+        }
+
+        private static bool IsPathInsideOrEqual(string candidate, string root)
+        {
+            if (string.IsNullOrWhiteSpace(candidate) || string.IsNullOrWhiteSpace(root))
+                return false;
+            try
+            {
+                string fullCandidate = Path.GetFullPath(candidate).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.Equals(fullCandidate, fullRoot, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                return fullCandidate.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    fullCandidate.StartsWith(fullRoot + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) when (MaterialImporter.IsFileError(ex))
+            {
+                return false;
+            }
+        }
+
+        private int ReloadPublishedDatasets(string preferredDirectoryPath = null)
+        {
+            string previousId = null;
+            int previousVersion = 0;
+            if (PublishedDatasetsCombo.SelectedItem is LocalDatasetEntry previous)
+            {
+                previousId = previous.DatasetId;
+                previousVersion = previous.Version;
+            }
+
+            List<LocalDatasetEntry> list;
+            try
+            {
+                list = PicoAdbSync.ListPublishedDatasets(DestinationPath.Text?.Trim() ?? "");
+            }
+            catch (Exception ex) when (MaterialImporter.IsFileError(ex))
+            {
+                list = new List<LocalDatasetEntry>();
+                SetStatus($"读取已发布材料包列表失败：{ex.Message}", true);
+            }
+
+            PublishedDatasetsCombo.ItemsSource = null;
+            PublishedDatasetsCombo.ItemsSource = list;
+            if (list.Count == 0)
+                return 0;
+
+            LocalDatasetEntry target = null;
+            if (!string.IsNullOrWhiteSpace(preferredDirectoryPath))
+            {
+                try
+                {
+                    string preferred = Path.GetFullPath(preferredDirectoryPath)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    target = list.FirstOrDefault(item =>
+                        string.Equals(item.DirectoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                            preferred, StringComparison.OrdinalIgnoreCase));
+                }
+                catch (Exception ex) when (MaterialImporter.IsFileError(ex))
+                {
+                }
+            }
+            if (target == null && !string.IsNullOrEmpty(previousId))
+            {
+                target = list.FirstOrDefault(item =>
+                    string.Equals(item.DatasetId, previousId, StringComparison.OrdinalIgnoreCase) &&
+                    item.Version == previousVersion);
+            }
+            PublishedDatasetsCombo.SelectedItem = target ?? list[0];
+            return list.Count;
+        }
+
+        private void RefreshPublishedDatasetsClick(object sender, RoutedEventArgs args)
+        {
+            if (importing || pushBusy) return;
+            int count = ReloadPublishedDatasets();
+            SetStatus(count == 0
+                ? "当前「保存到」目录下暂无已发布的点探测材料包。"
+                : $"已刷新点探测材料包列表，共 {count} 套。");
+        }
+
+        private bool TryBuildActivePlan(out LocalDatasetEntry dataset, out DotProbeActivePlan plan)
+        {
+            plan = null;
+            dataset = PublishedDatasetsCombo.SelectedItem as LocalDatasetEntry;
+            if (dataset == null)
+            {
+                SetStatus("请先在下拉框中选择已发布的点探测材料包。", true);
+                return false;
+            }
+            if (dataset.ExperimentType != "dotProbe")
+            {
+                SetStatus("点探测运行计划只能使用点探测材料包。", true);
+                return false;
+            }
+            if (!int.TryParse(LoopCountBox.Text.Trim(), out int loopCount) || loopCount < 1 || loopCount > 100)
+            {
+                SetStatus("循环次数须填写 1 到 100 之间的整数。", true);
+                return false;
+            }
+            if (!int.TryParse(RandomSeedBox.Text.Trim(), out int seed) || seed < 0)
+            {
+                SetStatus("随机种子须填写 0 或正整数（0 表示每次自动随机）。", true);
+                return false;
+            }
+            plan = new DotProbeActivePlan
+            {
+                DatasetId = dataset.DatasetId,
+                Version = dataset.Version,
+                OrderMode = OrderModeCombo.SelectedIndex == 1 ? "sequential" : "random",
+                LoopEnabled = LoopEnabledCheck.IsChecked == true,
+                LoopCount = loopCount,
+                AvoidAdjacentRepeat = AvoidAdjacentRepeatCheck.IsChecked == true,
+                Seed = seed,
+                UpdatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+            };
+            return true;
+        }
+
+        private static string DescribeActivePlan(DotProbeActivePlan plan)
+        {
+            string mode = plan.OrderMode == "sequential" ? "顺序读取" : "随机读取";
+            string loop = plan.LoopEnabled ? $"循环 {plan.LoopCount} 次" : "不循环";
+            string adjacent = plan.AvoidAdjacentRepeat ? "防跨轮连号" : "不防跨轮连号";
+            return $"{mode}，{loop}，{adjacent}，随机种子 {plan.Seed}";
+        }
+
+        private void WriteLocalActivePlan(object sender, RoutedEventArgs args)
+        {
+            if (importing || pushBusy) return;
+            if (!TryBuildActivePlan(out var dataset, out var plan)) return;
+            try
+            {
+                string root = DestinationPath.Text.Trim();
+                PicoAdbSync.WriteActivePlanFile(root, dataset, plan);
+                string target = Path.Combine(root, "active_plan.json");
+                SetStatus($"已写入本地配置：{target}（材料包 {dataset.DatasetId} v{dataset.Version}，{DescribeActivePlan(plan)}）。");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"写入本地配置失败：{ex.Message}", true);
+            }
+        }
+
+        private async void PushDatasetToPico(object sender, RoutedEventArgs args)
+        {
+            if (importing || pushBusy) return;
+            if (!TryBuildActivePlan(out var dataset, out var plan)) return;
+            string adbPath = PicoAdbSync.LocateAdb(LocalInstallation.GetCustomAdbPath());
+            if (adbPath == null)
+            {
+                SetStatus("未找到 adb.exe。请将 adb 放到程序同目录的 adb 文件夹，或先指定 ADB 路径。", true);
+                return;
+            }
+            string localRoot = DestinationPath.Text.Trim();
+            if (string.IsNullOrWhiteSpace(localRoot))
+            {
+                SetStatus("请先选择「保存到」目录。", true);
+                return;
+            }
+
+            SetPushBusy(true);
+            SetStatus($"正在通过 USB 推送材料包 {dataset.DatasetId} v{dataset.Version} 到 PICO…");
+            try
+            {
+                string serial = await Task.Run(() =>
+                {
+                    var devices = PicoAdbSync.ListDevices(adbPath);
+                    var readyDevices = devices.Where(d => d.IsReady).ToList();
+                    if (readyDevices.Count > 1)
+                        throw new IOException("检测到多台 Android 设备，请仅保留目标 PICO 头显连接后再推送");
+                    if (readyDevices.Count == 0)
+                        throw new IOException(devices.Count == 0
+                            ? "未检测到 PICO 头显。请用 USB 数据线连接头显并开启 USB 调试后重试。"
+                            : "检测到设备但尚未授权 USB 调试。请在头显弹窗中允许调试后重试。");
+                    var device = readyDevices.Single();
+                    if (!PicoAdbSync.IsPackageInstalled(adbPath, device.Serial, "com.abias.picogame"))
+                        throw new IOException("目标设备未安装 ABias 应用（com.abias.picogame），请先在目标 PICO 头显安装应用后再推送。");
+                    PicoAdbSync.PushDatasetAndPlan(adbPath, device.Serial, dataset, plan);
+                    PicoAdbSync.WriteActivePlanFile(localRoot, dataset, plan);
+                    return device.Serial;
+                });
+                SetStatus($"推送成功：材料包 {dataset.DatasetId} v{dataset.Version} 与 active_plan.json 已写入 PICO（{serial}），本地配置已同步。");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"推送材料包失败：{ex.Message}", true);
+            }
+            finally
+            {
+                SetPushBusy(false);
+                UpdateImportButton();
+            }
+        }
+
+        private void SetPushBusy(bool busy)
+        {
+            pushBusy = busy;
+            InputPanel.IsEnabled = !busy;
+            ExportModeButton.IsEnabled = !busy;
+        }
+
         #endregion
 
         #region PICO Data Export Workspace
 
         private async void ToggleExportWorkspace(object sender, RoutedEventArgs args)
         {
-            if (exportBusy) return;
+            if (exportBusy || pushBusy) return;
             inExportMode = !inExportMode;
             ImportWorkspaceGrid.Visibility = inExportMode ? Visibility.Collapsed : Visibility.Visible;
             ExportWorkspaceGrid.Visibility = inExportMode ? Visibility.Visible : Visibility.Collapsed;
@@ -1197,10 +1428,10 @@ namespace ABiasMaterials
 
         protected override void OnClosing(CancelEventArgs args)
         {
-            if (importing || exportBusy)
+            if (importing || exportBusy || pushBusy)
             {
                 args.Cancel = true;
-                SetStatus("请等当前导入/导出任务结束后再关闭。");
+                SetStatus("请等当前导入/导出/推送任务结束后再关闭。");
                 return;
             }
             PersistExportMetadata();

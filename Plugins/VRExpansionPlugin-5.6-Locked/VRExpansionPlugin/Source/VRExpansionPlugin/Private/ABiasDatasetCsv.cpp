@@ -16,7 +16,35 @@ namespace ABiasDataset
 			TEXT("图片"), TEXT("情绪面孔位置"), TEXT("正确面孔位置")
 		};
 
+		const TSet<FString> ReservedExportHeaders{
+			TEXT("TimeUTC"), TEXT("SubjectUID"), TEXT("StudentId"), TEXT("Phone"), TEXT("Group"),
+			TEXT("Module"), TEXT("Phase"), TEXT("Series"), TEXT("Trial"), TEXT("LeftImage"), TEXT("RightImage"),
+			TEXT("TopLeftImage"), TEXT("TopRightImage"), TEXT("BottomLeftImage"), TEXT("BottomRightImage"),
+			TEXT("Target"), TEXT("TargetCongruent"), TEXT("RESP"), TEXT("RT_ms"), TEXT("TargetOnsetUTC"),
+			TEXT("ResponseUTC"), TEXT("ACC"), TEXT("Timeout"), TEXT("ValidRT"), TEXT("OriginalValidRT"),
+			TEXT("DesktopValidRT"), TEXT("FilterReason"), TEXT("AppliedMinRT_ms"), TEXT("AppliedMaxRT_ms"),
+			TEXT("Fixation_ms"), TEXT("Interval1_ms"), TEXT("Interval3_ms"), TEXT("Cue_ms"), TEXT("Interval2_ms"),
+			TEXT("TargetLimit_ms"), TEXT("Feedback_ms"), TEXT("MinRT_ms"), TEXT("MaxRT_ms"), TEXT("RTOrigin"),
+			TEXT("EyeGazeData"), TEXT("ControlCsvLine"), TEXT("OrderMode"), TEXT("RandomSeed")
+		};
+
 		enum class EFieldState { Unquoted, Quoted, AfterQuote };
+
+		bool HasRequiredHeaders(const TArray<FString>& Headers, const TArray<FString>& Required)
+		{
+			if (Headers.Num() < Required.Num())
+			{
+				return false;
+			}
+			for (int32 Column = 0; Column < Required.Num(); ++Column)
+			{
+				if (Headers[Column] != Required[Column])
+				{
+					return false;
+				}
+			}
+			return true;
+		}
 
 		bool ReadRecords(const FString& Text, TArray<FABiasTrialRow>& Records, TArray<FABiasImportIssue>& Issues)
 		{
@@ -200,12 +228,12 @@ namespace ABiasDataset
 			Header.TrimStartAndEndInline();
 		}
 		int32 ImageColumns = 0;
-		if (Candidate.Headers == DotProbeHeaders)
+		if (HasRequiredHeaders(Candidate.Headers, DotProbeHeaders))
 		{
 			Candidate.ExperimentType = EABiasExperimentType::DotProbe;
 			ImageColumns = 2;
 		}
-		else if (Candidate.Headers == VisualSearchHeaders)
+		else if (HasRequiredHeaders(Candidate.Headers, VisualSearchHeaders))
 		{
 			Candidate.ExperimentType = EABiasExperimentType::VisualSearch;
 			ImageColumns = 4;
@@ -214,6 +242,26 @@ namespace ABiasDataset
 		{
 			AddIssue(Issues, TEXT("Expected the Unity dot-probe or visual-search CSV header."), Records[0].CsvLine);
 			return false;
+		}
+		const int32 BaseCount = Candidate.ExperimentType == EABiasExperimentType::DotProbe
+			? DotProbeHeaders.Num() : VisualSearchHeaders.Num();
+		TSet<FString> SeenHeaders;
+		for (int32 Column = 0; Column < Candidate.Headers.Num(); ++Column)
+		{
+			const FString& Header = Candidate.Headers[Column];
+			if (Column >= BaseCount && ReservedExportHeaders.Contains(Header))
+			{
+				AddIssue(Issues, FString::Printf(TEXT("CSV extension header '%s' is reserved for export."), *Header),
+					Records[0].CsvLine, Column + 1);
+				return false;
+			}
+			if (Header.IsEmpty() || SeenHeaders.Contains(Header))
+			{
+				AddIssue(Issues, TEXT("CSV headers must be non-empty and unique (case-insensitive)."),
+					Records[0].CsvLine, Column + 1);
+				return false;
+			}
+			SeenHeaders.Add(Header);
 		}
 		if (Records.Num() == 1)
 		{
@@ -239,7 +287,17 @@ namespace ABiasDataset
 				}
 				Row.ImagePaths.Add(MoveTemp(Path));
 			}
-			if (Candidate.ExperimentType == EABiasExperimentType::VisualSearch)
+			if (Candidate.ExperimentType == EABiasExperimentType::DotProbe)
+			{
+				const FString Position = Row.Cells[2].TrimStartAndEnd();
+				if (Position != TEXT("左") && Position != TEXT("右") &&
+					!Position.Equals(TEXT("Left"), ESearchCase::IgnoreCase) &&
+					!Position.Equals(TEXT("Right"), ESearchCase::IgnoreCase))
+				{
+					AddIssue(Issues, TEXT("Probe position must be 左, 右, Left or Right."), Row.CsvLine, 3);
+				}
+			}
+			else if (Candidate.ExperimentType == EABiasExperimentType::VisualSearch)
 			{
 				const FString CorrectPosition = Row.Cells[7].TrimStartAndEnd();
 				if (CorrectPosition.Len() != 1 || CorrectPosition[0] < TEXT('1') || CorrectPosition[0] > TEXT('4'))

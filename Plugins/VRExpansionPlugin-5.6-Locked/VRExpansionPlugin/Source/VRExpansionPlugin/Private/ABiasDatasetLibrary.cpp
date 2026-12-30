@@ -13,6 +13,9 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "Serialization/JsonSerializer.h"
+#if PLATFORM_ANDROID
+#include "Android/AndroidJavaEnv.h"
+#endif
 
 namespace
 {
@@ -25,6 +28,36 @@ namespace
 	const TCHAR* const StoredCsv = TEXT("trials.csv");
 	const TCHAR* const StoredImages = TEXT("images");
 	const TCHAR* const ManifestName = TEXT("dataset.json");
+
+#if PLATFORM_ANDROID
+	FString GetDatasetExternalFilesDir()
+	{
+		jobject Activity = AndroidJavaEnv::GetGameActivityThis();
+		if (!Activity) return {};
+		JNIEnv* Env = AndroidJavaEnv::GetJavaEnv();
+		if (!Env) return {};
+		// A failed directory lookup is recoverable. UE's CheckJavaException asserts in debug builds.
+		const auto ClearException = [Env]()
+		{
+			if (!Env->ExceptionCheck()) return false;
+			Env->ExceptionClear();
+			return true;
+		};
+		FScopedJavaObject<jclass> ActivityClass(Env, Env->GetObjectClass(Activity));
+		if (ClearException() || !*ActivityClass) return {};
+		jmethodID GetDir = Env->GetMethodID(*ActivityClass, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;");
+		if (ClearException() || !GetDir) return {};
+		FScopedJavaObject<jobject> Dir(Env, Env->CallObjectMethod(Activity, GetDir, nullptr));
+		if (ClearException() || !*Dir) return {};
+		FScopedJavaObject<jclass> FileClass(Env, Env->GetObjectClass(*Dir));
+		if (ClearException() || !*FileClass) return {};
+		jmethodID GetPath = Env->GetMethodID(*FileClass, "getAbsolutePath", "()Ljava/lang/String;");
+		if (ClearException() || !GetPath) return {};
+		FScopedJavaObject<jstring> Path(Env, static_cast<jstring>(Env->CallObjectMethod(*Dir, GetPath)));
+		if (ClearException() || !*Path) return {};
+		return FJavaHelper::FStringFromParam(Env, *Path);
+	}
+#endif
 
 	bool ReadFile(const FString& Path, int64 Limit, TArray<uint8>& Bytes, FString& Error)
 	{
@@ -190,7 +223,11 @@ namespace
 FString UABiasDatasetLibrary::GetDatasetRoot()
 {
 #if PLATFORM_ANDROID
-	const FString ExternalFiles = FPaths::ProjectPersistentDownloadDir();
+	FString ExternalFiles = GetDatasetExternalFilesDir();
+	if (ExternalFiles.IsEmpty())
+	{
+		ExternalFiles = FPaths::ProjectPersistentDownloadDir();
+	}
 	if (!ExternalFiles.IsEmpty())
 	{
 		return ExternalFiles / TEXT("ABiasDatasets");

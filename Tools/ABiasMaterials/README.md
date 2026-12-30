@@ -9,7 +9,16 @@ Windows 上双击 [ABiasMaterials.exe](Release/ABiasMaterials.exe) 即可打开�
 3. 选择表格中的一行可核对图片。确认「保存到」的路径后，点「检查并导入」。有缺图、坏图或表格错误时，按预览下方的行列和文件名修正。
 4. 成功后点「打开保存位置」，可看到 `trials.csv`、`images` 和 `dataset.json`。保存的 CSV 和图片保留原始文件内容。导入过程中会先写入临时目录，通过检查后再发布版本目录。
 
-F 盘工程内的便携版默认保存到 `PicoGame/Saved/ABiasDatasets`。可改选其他目录。UE 蓝图可将生成版本里的 `trials.csv` 传给 `Read Csv`，再将表和 `images` 路径传给 `Preload Images`。游戏使用哪套材料由试次蓝图选择。
+F 盘工程内的便携版默认保存到 `PicoGame/Saved/ABiasDatasets`。可改选其他目录。选择 `ControlList/` 下的任意 CSV 时，程序会自动识别并填入 `ControlList` 图片根目录。
+
+## 配置随机/顺序出题并一键推送到 PICO（免重新打包 APK）
+
+导入点探测材料包后，在「材料导入」页左侧下半区可直接配置实验运行计划：
+
+1. 在材料包下拉框中选择已发布的点探测材料包（导入新包后会自动选中最新一套）。
+2. 选择出题顺序：**随机读取（分轮无放回洗牌）**或**顺序读取**，并设置是否启用循环、循环次数（1~100）、防跨轮连号，以及随机种子（`0` 表示每次自动生成独立种子，非 `0` 可复现固定顺序）。
+3. 点击 **「写入本地配置（供编辑器测试）」** 会在本地材料库写入 `active_plan.json`；点击 **「一键推送材料包与配置到 PICO（USB）」** 会自动校验已连接的唯一 PICO 头显及目标应用，原子推送材料包和 `active_plan.json` 到头显 `/sdcard/Android/data/com.abias.picogame/files/ABiasDatasets/`。
+4. 后续更换刺激图片库、切换随机/顺序或改循环次数，直接再次推送即可，无需重新打包安装 APK。导出结果 CSV 会自动附带 `ControlCsvLine`（控制表原行号）、`OrderMode`（出题读取模式）与 `RandomSeed`（随机洗牌种子）便于追溯。
 
 ## 导入单独的文件
 

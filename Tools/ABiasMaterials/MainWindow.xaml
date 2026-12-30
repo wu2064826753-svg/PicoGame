@@ -164,6 +164,57 @@
                         <Button x:Name="ImportButton" Content="检查并导入" Click="ImportFiles" Margin="0,17,0,0"
                                 Background="{StaticResource Accent}" Foreground="White" BorderBrush="{StaticResource Accent}"
                                 FontWeight="SemiBold" MinHeight="42" />
+                        <Border Margin="0,17,0,12" Height="1" Background="{StaticResource Line}" />
+                        <StackPanel x:Name="PicoPlanPanel">
+                            <TextBlock Text="实机出题顺序与推送到 PICO" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap"
+                                       Foreground="{StaticResource SecondaryInk}"
+                                       Text="选择已发布材料包并配置随机规则，无需重新打包即可切换材料与出题顺序。" />
+                            <DockPanel Margin="0,9,0,0">
+                                <Button x:Name="RefreshPublishedDatasetsButton" DockPanel.Dock="Right" Content="刷新"
+                                        Click="RefreshPublishedDatasetsClick" Padding="8,4" MinHeight="28" FontSize="12" Margin="6,0,0,0" />
+                                <ComboBox x:Name="PublishedDatasetsCombo" DisplayMemberPath="DisplayText"
+                                          MinHeight="32" Padding="7,5" ToolTip="材料库中已发布的材料包"
+                                          AutomationProperties.Name="已导入材料包" />
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock Text="读取模式" Width="58" VerticalAlignment="Center" FontSize="12"
+                                           Foreground="{StaticResource SecondaryInk}" />
+                                <ComboBox x:Name="OrderModeCombo" SelectedIndex="0" MinHeight="30" Padding="6,4" FontSize="12"
+                                          AutomationProperties.Name="出题读取模式">
+                                    <ComboBoxItem Content="随机读取（分轮无放回洗牌）" />
+                                    <ComboBoxItem Content="顺序读取" />
+                                </ComboBox>
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,0">
+                                <CheckBox x:Name="AvoidAdjacentRepeatCheck" DockPanel.Dock="Right" Content="防跨轮连号"
+                                          IsChecked="True" VerticalAlignment="Center" FontSize="12"
+                                          ToolTip="避免上一轮最后一题与下一轮第一题相同" />
+                                <StackPanel Orientation="Horizontal">
+                                    <CheckBox x:Name="LoopEnabledCheck" Content="启用循环" IsChecked="True"
+                                              VerticalAlignment="Center" FontSize="12" />
+                                    <TextBlock Text="循环次数" Margin="10,0,4,0" VerticalAlignment="Center" FontSize="12"
+                                               Foreground="{StaticResource SecondaryInk}" />
+                                    <TextBox x:Name="LoopCountBox" Text="1" Width="42" Style="{StaticResource EditField}"
+                                             MaxLength="3" HorizontalContentAlignment="Center" ToolTip="循环次数，1~100" />
+                                </StackPanel>
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock Text="随机种子" Width="58" VerticalAlignment="Center" FontSize="12"
+                                           Foreground="{StaticResource SecondaryInk}" />
+                                <TextBox x:Name="RandomSeedBox" Text="0" Style="{StaticResource EditField}"
+                                         ToolTip="0 = 每次自动随机" />
+                            </DockPanel>
+                            <TextBlock Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap"
+                                       Foreground="{StaticResource SecondaryInk}"
+                                       Text="随机种子填 0 表示每次自动随机；填写固定整数可复现出题顺序。" />
+                            <Button x:Name="WriteLocalPlanButton" Content="写入本地配置（供编辑器测试）"
+                                    Click="WriteLocalActivePlan" Margin="0,10,0,0" MinHeight="34" FontSize="12" />
+                            <Button x:Name="PushDatasetToPicoButton" Content="一键推送材料包与配置到 PICO（USB）"
+                                    Click="PushDatasetToPico" Margin="0,7,0,0" MinHeight="40" FontSize="12"
+                                    Background="{StaticResource Accent}" Foreground="White"
+                                    BorderBrush="{StaticResource Accent}" FontWeight="SemiBold" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

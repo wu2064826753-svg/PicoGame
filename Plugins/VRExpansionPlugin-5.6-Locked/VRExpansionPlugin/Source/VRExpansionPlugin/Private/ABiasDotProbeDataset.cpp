@@ -4,8 +4,11 @@
 #include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "HAL/FileManager.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/DateTime.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Guid.h"
 #include "Serialization/JsonSerializer.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogABiasDotProbe, Log, All);
@@ -13,6 +16,65 @@ DEFINE_LOG_CATEGORY_STATIC(LogABiasDotProbe, Log, All);
 namespace
 {
 	const TCHAR* const DotProbeSection = TEXT("ABias.DotProbe");
+
+	struct FDotProbePlan
+	{
+		FString DatasetId;
+		int32 Version = 1;
+		bool bRandomOrder = true;
+		bool bLoopEnabled = true;
+		int32 LoopCount = 1;
+		bool bAvoidAdjacentRepeat = true;
+		int32 Seed = 0;
+	};
+
+	bool ReadDotProbePlan(const FString& Path, FDotProbePlan& Plan)
+	{
+		FString Json;
+		TSharedPtr<FJsonObject> Object;
+		if (!FFileHelper::LoadFileToString(Json, *Path) ||
+			!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Object) || !Object)
+		{
+			return false;
+		}
+
+		// Reject fractional numbers and implicit string/boolean conversions in plan fields.
+		const auto ReadInt = [&Object](const TCHAR* Key, int32& Value)
+		{
+			double Number = 0;
+			return Object->HasTypedField<EJson::Number>(Key) && Object->TryGetNumberField(Key, Number) &&
+				Object->TryGetNumberField(Key, Value) && Number == Value;
+		};
+		int32 SchemaVersion = 0;
+		FString Mode = TEXT("random");
+		if (!ReadInt(TEXT("schemaVersion"), SchemaVersion) || SchemaVersion != 1 ||
+			!Object->TryGetStringField(TEXT("datasetId"), Plan.DatasetId) ||
+			!ReadInt(TEXT("version"), Plan.Version) ||
+			(Object->HasField(TEXT("orderMode")) && !Object->TryGetStringField(TEXT("orderMode"), Mode)) ||
+			(Object->HasField(TEXT("loopCount")) && !ReadInt(TEXT("loopCount"), Plan.LoopCount)) ||
+			(Object->HasField(TEXT("seed")) && !ReadInt(TEXT("seed"), Plan.Seed)))
+		{
+			return false;
+		}
+		Plan.bRandomOrder = Mode.Equals(TEXT("random"), ESearchCase::IgnoreCase);
+		if (!Plan.bRandomOrder && !Mode.Equals(TEXT("sequential"), ESearchCase::IgnoreCase))
+		{
+			return false;
+		}
+		const auto ReadOptionalBool = [&Object](const TCHAR* Key, bool& Value)
+		{
+			return !Object->HasField(Key) ||
+				(Object->HasTypedField<EJson::Boolean>(Key) && Object->TryGetBoolField(Key, Value));
+		};
+		return ReadOptionalBool(TEXT("loopEnabled"), Plan.bLoopEnabled) &&
+			ReadOptionalBool(TEXT("avoidAdjacentRepeat"), Plan.bAvoidAdjacentRepeat);
+	}
+
+	UABiasDotProbeDataset* GetDotProbeDataset(const UObject* WorldContextObject)
+	{
+		UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+		return World ? World->GetSubsystem<UABiasDotProbeDataset>() : nullptr;
+	}
 
 	bool ReadDotProbeManifest(const FString& Directory, const FString& DatasetId, int32 Version)
 	{
@@ -79,7 +141,24 @@ namespace
 
 void UABiasDotProbeDataset::LoadSelectedDataset()
 {
+	if (bTriedToLoad)
+	{
+		return;
+	}
 	bTriedToLoad = true;
+	const FString Root = UABiasDatasetLibrary::GetDatasetRoot();
+	const FString PlanPath = Root / TEXT("active_plan.json");
+	if (IFileManager::Get().FileExists(*PlanPath))
+	{
+		FDotProbePlan Plan;
+		if (ReadDotProbePlan(PlanPath, Plan) && TryLoadDataset(Root, Plan.DatasetId, Plan.Version))
+		{
+			BuildTrialSchedule(Plan.bRandomOrder, Plan.bLoopEnabled, Plan.LoopCount, Plan.bAvoidAdjacentRepeat, Plan.Seed);
+			return;
+		}
+		UE_LOG(LogABiasDotProbe, Warning, TEXT("Unable to activate %s. Falling back to Game.ini."), *PlanPath);
+	}
+
 	FString DatasetId;
 	GConfig->GetString(DotProbeSection, TEXT("DatasetId"), DatasetId, GGameIni);
 	if (DatasetId.IsEmpty())
@@ -88,17 +167,25 @@ void UABiasDotProbeDataset::LoadSelectedDataset()
 	}
 	int32 Version = 1;
 	GConfig->GetInt(DotProbeSection, TEXT("Version"), Version, GGameIni);
+	if (TryLoadDataset(Root, DatasetId, Version))
+	{
+		BuildTrialSchedule(false, false, 1, true, 0);
+	}
+}
+
+bool UABiasDotProbeDataset::TryLoadDataset(const FString& Root, const FString& DatasetId, int32 Version)
+{
 	FGuid Id;
 	if (!FGuid::ParseExact(DatasetId, EGuidFormats::DigitsWithHyphens, Id) || Version <= 0)
 	{
 		UE_LOG(LogABiasDotProbe, Warning, TEXT("The selected dot-probe dataset ID or version is invalid."));
-		return;
+		return false;
 	}
-	const FString Directory = UABiasDatasetLibrary::GetDatasetRoot() / DatasetId / FString::FromInt(Version);
+	const FString Directory = Root / DatasetId / FString::FromInt(Version);
 	if (!ReadDotProbeManifest(Directory, DatasetId, Version))
 	{
 		UE_LOG(LogABiasDotProbe, Warning, TEXT("No published dot-probe dataset at %s."), *Directory);
-		return;
+		return false;
 	}
 
 	FABiasTrialTable Candidate;
@@ -111,24 +198,24 @@ void UABiasDotProbeDataset::LoadSelectedDataset()
 		{
 			UE_LOG(LogABiasDotProbe, Warning, TEXT("CSV %d:%d %s"), Issue.CsvLine, Issue.CsvColumn, *Issue.Message);
 		}
-		return;
+		return false;
 	}
 	TArray<int64> CandidateTargets;
 	for (const FABiasTrialRow& Row : Candidate.Rows)
 	{
 		const FString Position = Row.Cells[2].TrimStartAndEnd();
-		if (Position == TEXT("左") || Position == TEXT("Left"))
+		if (Position == TEXT("左") || Position.Equals(TEXT("Left"), ESearchCase::IgnoreCase))
 		{
 			CandidateTargets.Add(1);
 		}
-		else if (Position == TEXT("右") || Position == TEXT("Right"))
+		else if (Position == TEXT("右") || Position.Equals(TEXT("Right"), ESearchCase::IgnoreCase))
 		{
 			CandidateTargets.Add(2);
 		}
 		else
 		{
 			UE_LOG(LogABiasDotProbe, Warning, TEXT("CSV line %d has an invalid probe position: %s."), Row.CsvLine, *Position);
-			return;
+			return false;
 		}
 	}
 	TMap<FString, UTexture2D*> CandidateTextures;
@@ -138,7 +225,7 @@ void UABiasDotProbeDataset::LoadSelectedDataset()
 		{
 			UE_LOG(LogABiasDotProbe, Warning, TEXT("CSV %d:%d %s"), Issue.CsvLine, Issue.CsvColumn, *Issue.Message);
 		}
-		return;
+		return false;
 	}
 	for (const auto& Texture : CandidateTextures)
 	{
@@ -150,28 +237,104 @@ void UABiasDotProbeDataset::LoadSelectedDataset()
 	LoadedDatasetVersion = Version;
 	UE_LOG(LogABiasDotProbe, Display, TEXT("Loaded %d dot-probe CSV rows and %d textures from %s."),
 		Table.Rows.Num(), Textures.Num(), *Directory);
+	return true;
+}
+
+void UABiasDotProbeDataset::BuildTrialSchedule(bool bRandomOrder, bool bLoopEnabled, int32 LoopCount,
+	bool bAvoidAdjacentRepeat, int32 Seed)
+{
+	const int32 RowCount = Table.Rows.Num();
+	const int32 Rounds = bLoopEnabled ? FMath::Clamp(LoopCount, 1, 100) : 1;
+	OrderMode = bRandomOrder ? TEXT("random") : TEXT("sequential");
+	EffectiveSeed = Seed;
+	if (EffectiveSeed == 0)
+	{
+		const uint32 TimeHash = GetTypeHash(FDateTime::UtcNow().GetTicks());
+		const uint32 MixedSeed = HashCombine(TimeHash, GetTypeHash(FGuid::NewGuid()));
+		EffectiveSeed = FMath::Max(1, static_cast<int32>(MixedSeed & MAX_int32));
+	}
+
+	bActiveLoopEnabled = bLoopEnabled;
+	bActiveRandomOrder = bRandomOrder;
+	bActiveAvoidAdjacentRepeat = bAvoidAdjacentRepeat;
+	ScheduleStream.Initialize(EffectiveSeed);
+	TrialSchedule.Reset();
+	PlannedTrialCount = 0;
+	if (RowCount > MAX_int32 / Rounds)
+	{
+		UE_LOG(LogABiasDotProbe, Warning, TEXT("Dot-probe schedule exceeds the array size limit."));
+		return;
+	}
+	TrialSchedule.Reserve(RowCount * Rounds);
+	for (int32 Lap = 0; Lap < Rounds; ++Lap)
+	{
+		AppendTrialRound();
+	}
+	PlannedTrialCount = TrialSchedule.Num();
+}
+
+void UABiasDotProbeDataset::AppendTrialRound()
+{
+	const int32 RowCount = Table.Rows.Num();
+	const int32 Start = TrialSchedule.Num();
+	for (int32 Index = 0; Index < RowCount; ++Index)
+	{
+		TrialSchedule.Add(Index);
+	}
+	if (bActiveRandomOrder)
+	{
+		for (int32 Index = RowCount - 1; Index > 0; --Index)
+		{
+			TrialSchedule.Swap(Start + Index, Start + ScheduleStream.RandRange(0, Index));
+		}
+		if (bActiveAvoidAdjacentRepeat && RowCount > 1 && Start > 0 && TrialSchedule[Start] == TrialSchedule[Start - 1])
+		{
+			TrialSchedule.Swap(Start, Start + ScheduleStream.RandRange(1, RowCount - 1));
+		}
+	}
 }
 
 void UABiasDotProbeDataset::ResolveTrial(int64 TrialNumber, UTexture2D*& Left, UTexture2D*& Right, int64& Target)
 {
 	LastResolvedTrialNumber = 0;
 	LastResolvedCsvLine = 0;
+	LastDatasetId.Reset();
+	LastDatasetVersion = 0;
+	LastOrderMode.Reset();
+	LastRandomSeed = 0;
+	LastPlannedTrialCount = 0;
 	LastLeftImagePath.Reset();
 	LastRightImagePath.Reset();
 	LastCongruentFlag.Reset();
 	LastExtraHeaders.Reset();
 	LastExtraValues.Reset();
 
-	if (!bTriedToLoad)
-	{
-		LoadSelectedDataset();
-	}
-	if (Table.Rows.IsEmpty() || TrialNumber <= 0)
+	LoadSelectedDataset();
+	if (TrialSchedule.IsEmpty() || TrialNumber <= 0)
 	{
 		return;
 	}
-	// A short validation pack can be reused across the existing block length.
-	const int32 RowIndex = static_cast<int32>((TrialNumber - 1) % Table.Rows.Num());
+	if (TrialNumber > TrialSchedule.Num())
+	{
+		if (!bActiveLoopEnabled)
+		{
+			UE_LOG(LogABiasDotProbe, Warning, TEXT("Trial %lld exceeds the non-looping schedule of %d trials."),
+				TrialNumber, TrialSchedule.Num());
+			return;
+		}
+		const int32 RowCount = Table.Rows.Num();
+		if (TrialNumber > (MAX_int32 / RowCount) * RowCount)
+		{
+			UE_LOG(LogABiasDotProbe, Warning, TEXT("Trial %lld exceeds the schedule size limit."), TrialNumber);
+			return;
+		}
+		while (TrialNumber > TrialSchedule.Num())
+		{
+			AppendTrialRound();
+		}
+	}
+	const int32 ScheduleIndex = static_cast<int32>(TrialNumber - 1);
+	const int32 RowIndex = TrialSchedule[ScheduleIndex];
 	const FABiasTrialRow& Row = Table.Rows[RowIndex];
 	UTexture2D* ImportedLeft = Textures.FindRef(Row.ImagePaths[0]);
 	UTexture2D* ImportedRight = Textures.FindRef(Row.ImagePaths[1]);
@@ -186,18 +349,20 @@ void UABiasDotProbeDataset::ResolveTrial(int64 TrialNumber, UTexture2D*& Left, U
 	LastResolvedCsvLine = Row.CsvLine;
 	LastDatasetId = LoadedDatasetId;
 	LastDatasetVersion = LoadedDatasetVersion;
+	LastOrderMode = OrderMode;
+	LastRandomSeed = EffectiveSeed;
+	LastPlannedTrialCount = PlannedTrialCount;
 	LastLeftImagePath = Row.ImagePaths[0];
 	LastRightImagePath = Row.ImagePaths[1];
 	LastCongruentFlag = ResolveCongruentFlag(Table, Row, Target);
-	LastExtraHeaders.Reset();
-	LastExtraValues.Reset();
 	for (int32 Col = 3; Col < Table.Headers.Num() && Col < Row.Cells.Num(); ++Col)
 	{
 		LastExtraHeaders.Add(Table.Headers[Col]);
 		LastExtraValues.Add(Row.Cells[Col]);
 	}
-	UE_LOG(LogABiasDotProbe, Display, TEXT("Trial %lld uses CSV line %d: left=%s right=%s target=%s."),
-		TrialNumber, Row.CsvLine, *Row.ImagePaths[0], *Row.ImagePaths[1], Target == 1 ? TEXT("Left") : TEXT("Right"));
+	UE_LOG(LogABiasDotProbe, Display, TEXT("Trial %lld order=%s seed=%d csvLine=%d left=%s right=%s target=%s."),
+		TrialNumber, *LastOrderMode, LastRandomSeed, LastResolvedCsvLine, *LastLeftImagePath, *LastRightImagePath,
+		Target == 1 ? TEXT("Left") : TEXT("Right"));
 }
 
 void UABiasDotProbeLibrary::ResolveDotProbeTrial(const UObject* WorldContextObject, int64 TrialNumber,
@@ -207,11 +372,50 @@ void UABiasDotProbeLibrary::ResolveDotProbeTrial(const UObject* WorldContextObje
 	LeftTexture = DefaultLeft;
 	RightTexture = DefaultRight;
 	TargetPosition = DefaultTarget;
-	if (UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr)
+	if (UABiasDotProbeDataset* Dataset = GetDotProbeDataset(WorldContextObject))
 	{
-		if (UABiasDotProbeDataset* Dataset = World->GetSubsystem<UABiasDotProbeDataset>())
+		Dataset->ResolveTrial(TrialNumber, LeftTexture, RightTexture, TargetPosition);
+	}
+}
+
+void UABiasDotProbeLibrary::ConfigureDotProbePlayback(const UObject* WorldContextObject, bool bRandomOrder,
+	bool bLoopEnabled, int32 LoopCount, bool bAvoidAdjacentRepeat, int32 Seed)
+{
+	if (UABiasDotProbeDataset* Dataset = GetDotProbeDataset(WorldContextObject))
+	{
+		Dataset->LoadSelectedDataset();
+		if (!Dataset->Table.Rows.IsEmpty())
 		{
-			Dataset->ResolveTrial(TrialNumber, LeftTexture, RightTexture, TargetPosition);
+			Dataset->BuildTrialSchedule(bRandomOrder, bLoopEnabled, LoopCount, bAvoidAdjacentRepeat, Seed);
 		}
+	}
+}
+
+bool UABiasDotProbeLibrary::IsDotProbeScheduleCompleted(const UObject* WorldContextObject, int64 TrialNumber)
+{
+	if (UABiasDotProbeDataset* Dataset = GetDotProbeDataset(WorldContextObject))
+	{
+		Dataset->LoadSelectedDataset();
+		return Dataset->PlannedTrialCount > 0 && TrialNumber > Dataset->PlannedTrialCount;
+	}
+	return false;
+}
+
+void UABiasDotProbeLibrary::GetDotProbeScheduleInfo(const UObject* WorldContextObject, FString& OutDatasetId,
+	int32& OutVersion, FString& OutOrderMode, int32& OutPlannedTrials, int32& OutSeed)
+{
+	OutDatasetId.Reset();
+	OutVersion = 0;
+	OutOrderMode.Reset();
+	OutPlannedTrials = 0;
+	OutSeed = 0;
+	if (UABiasDotProbeDataset* Dataset = GetDotProbeDataset(WorldContextObject))
+	{
+		Dataset->LoadSelectedDataset();
+		OutDatasetId = Dataset->LoadedDatasetId;
+		OutVersion = Dataset->LoadedDatasetVersion;
+		OutOrderMode = Dataset->OrderMode;
+		OutPlannedTrials = Dataset->PlannedTrialCount;
+		OutSeed = Dataset->EffectiveSeed;
 	}
 }

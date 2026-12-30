@@ -1,18 +1,14 @@
 # PICO 点探测实验数据
 
-## 电梯门材料导入验收
+## 电梯门材料导入与随机/顺序出题
 
-用桌面程序导入点探测材料包后，在本机的 `Config/DefaultGame.ini` 末尾添加以下配置。填写导入版本目录中 `dataset.json` 的 `datasetId` 和 `version`，然后重新打开工程。
+推荐使用桌面工具 `Tools/ABiasMaterials/Release/ABiasMaterials.exe`（或绿色包 `PortableDist/ABiasMaterials.exe`）直接导入 [ControlList](../ControlList/README.md) 下的控制表并推送到 PICO，**无需再手改 `Config/DefaultGame.ini` 或重新打包 APK**：
 
-```ini
-[ABias.DotProbe]
-DatasetId=<导入材料的 ID>
-Version=1
-```
-
-测试用的是 Unity 原版 `tt1.csv`，包含一条试次、两张图片，目标位置为左。一行材料会在现有区段内重复使用。本机导入的材料位于 `Saved/ABiasDatasets`。
-
-打开 `L_Office`，从「开始游戏」进入点探测。提示图出现时，左右电梯门会显示试次表对应位置的图片。可在输出日志搜索 `LogABiasDotProbe` 核对 CSV 行、两张图的相对路径和目标方向。在 UE 5.6.1 的 PIE 验证中，第一条试次读取了 CSV 第 2 行，两张导入纹理都已绑定到相应电梯门的 `PhotoTexture` 材质参数，目标为左。PICO 真机验收待进行。
+1. 在「材料导入」页选择试次控制表（如 `ControlList/前后测/正式/pre_formal.csv`，会自动填入 `ControlList` 图片根目录），点「检查并导入」。
+2. 在左侧下方「实机出题顺序与推送到 PICO」区选择该材料包，设置 **随机读取（分轮无放回洗牌）** / **顺序读取**、循环开关与循环次数、防跨轮连号、随机种子（`0` 为每次自动随机）。
+3. 点击「写入本地配置（供编辑器测试）」或「一键推送材料包与配置到 PICO（USB）」，将材料包与 `active_plan.json` 写入 `ABiasDatasets/`（PICO 路径为 `/sdcard/Android/data/com.abias.picogame/files/ABiasDatasets/`）。
+4. UE 运行时优先读取 `active_plan.json`（不存在时仍回退兼容 `Config/DefaultGame.ini` 的 `[ABias.DotProbe]`），每试次整行绑定读取左图、右图、靶点与控制表 D–J 列，并在导出 CSV 中自动附带 `ControlCsvLine`、`OrderMode`、`RandomSeed` 溯源列。
+5. 控制表前 9 列为点探测标准表头，第 10 列起支持追加伪随机间隔等自定义扩展列（不得与导出保留字段重名）。若需蓝图按计划试次总数自动结束，可调用 `GetDotProbeScheduleInfo` 或 `IsDotProbeScheduleCompleted`。
 
 ## 取回结果
 

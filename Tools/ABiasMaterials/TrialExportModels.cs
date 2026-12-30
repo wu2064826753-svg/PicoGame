@@ -70,6 +70,40 @@ namespace ABiasMaterials
         [DataMember(Name = "sessions")] public List<SessionMetadataEntry> Sessions { get; set; } = new List<SessionMetadataEntry>();
     }
 
+    [DataContract]
+    internal sealed class DotProbeActivePlan
+    {
+        [DataMember(Name = "schemaVersion")] public int SchemaVersion { get; set; } = 1;
+        [DataMember(Name = "datasetId")] public string DatasetId { get; set; } = "";
+        [DataMember(Name = "version")] public int Version { get; set; } = 1;
+        [DataMember(Name = "orderMode")] public string OrderMode { get; set; } = "random";
+        [DataMember(Name = "loopEnabled")] public bool LoopEnabled { get; set; } = true;
+        [DataMember(Name = "loopCount")] public int LoopCount { get; set; } = 1;
+        [DataMember(Name = "avoidAdjacentRepeat")] public bool AvoidAdjacentRepeat { get; set; } = true;
+        [DataMember(Name = "seed")] public int Seed { get; set; } = 0;
+        [DataMember(Name = "updatedAt")] public string UpdatedAt { get; set; } = "";
+    }
+
+    internal sealed class LocalDatasetEntry
+    {
+        public string DatasetId { get; set; } = "";
+        public int Version { get; set; }
+        public string ExperimentType { get; set; } = "";
+        public int TrialCount { get; set; }
+        public int ImageCount { get; set; }
+        public string DirectoryPath { get; set; } = "";
+        public string DisplayText
+        {
+            get
+            {
+                string typeLabel = string.Equals(ExperimentType, "dotProbe", StringComparison.OrdinalIgnoreCase) ? "点探测" :
+                    string.Equals(ExperimentType, "visualSearch", StringComparison.OrdinalIgnoreCase) ? "视觉搜索" :
+                    (string.IsNullOrWhiteSpace(ExperimentType) ? "材料包" : ExperimentType);
+                return $"{typeLabel} · {DatasetId} · v{Version} · {TrialCount} 试次 / {ImageCount} 图";
+            }
+        }
+    }
+
     internal sealed class TrialRecordRow
     {
         public int SourceLine { get; set; }
@@ -371,6 +405,9 @@ namespace ABiasMaterials
             ["BottomLeftImage"] = new FieldGuideEntry("BottomLeftImage", "左下图片路径", "视觉搜索控制表", "4 图搜索模式左下位置图片路径。"),
             ["BottomRightImage"] = new FieldGuideEntry("BottomRightImage", "右下图片路径", "视觉搜索控制表", "4 图搜索模式右下位置图片路径。"),
             ["Target"] = new FieldGuideEntry("Target", "靶点位置", "TargetPosition", "点探测为 Left/Right（对应 1/2）；4 图搜索为 TopLeft/TopRight/BottomLeft/BottomRight（1~4）。"),
+            ["ControlCsvLine"] = new FieldGuideEntry("ControlCsvLine", "控制表原行号", "ABiasDotProbeDataset", "该试次在控制表 trials.csv 中的物理行号（含表头从第 2 行起），用于核对洗牌后的实际出题顺序。", true),
+            ["OrderMode"] = new FieldGuideEntry("OrderMode", "出题读取模式", "active_plan.json / 控制面板", "random 表示分轮无放回洗牌随机读取，sequential 表示顺序读取。"),
+            ["RandomSeed"] = new FieldGuideEntry("RandomSeed", "随机洗牌种子", "ABiasDotProbeDataset", "本场实验分轮洗牌所使用的随机种子，可用于完整复现出题顺序。", true),
             ["TargetCongruent"] = new FieldGuideEntry("TargetCongruent", "靶点同侧/异侧（1/0）", "控制表与靶点比对", "靶点与情绪面孔同侧记 1，异侧记 0；未使用含情绪位置控制表时留空。", true),
             ["RESP"] = new FieldGuideEntry("RESP", "玩家实际按键（RESP）", "ResponsePosition", "目标作答窗口内首次受理的按键位置；未作答记 None。重复按键不覆盖首次选择。"),
             ["RT_ms"] = new FieldGuideEntry("RT_ms", "反应时间（RT，毫秒）", "ResponseTime - TargetStartTime", "从靶点可见/线索呈现到首次受理按键的游戏实时时钟差，单位毫秒；未作答留空。", true),

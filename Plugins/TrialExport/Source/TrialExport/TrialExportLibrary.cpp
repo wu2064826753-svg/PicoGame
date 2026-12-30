@@ -202,7 +202,7 @@ bool ReadStringProperty(UObject* Obj, const TCHAR* PropName, FString& OutValue)
     return false;
 }
 
-/** Reflect into UABiasDotProbeDataset (if active in current world) to pass through control-list D-J columns. */
+/** Pass through control columns from D onward and the resolved trial's playback metadata. */
 FResolvedDatasetMeta QueryDotProbeDatasetMeta(int64 CurrentTrialIndex)
 {
     FResolvedDatasetMeta Meta;
@@ -253,6 +253,24 @@ FResolvedDatasetMeta QueryDotProbeDatasetMeta(int64 CurrentTrialIndex)
             Meta.ExtraHeaders = MoveTemp(ExtraHeaders);
             Meta.ExtraValues = MoveTemp(ExtraValues);
             Meta.bMatched = true;
+            const auto AddTraceColumn = [&Meta](const TCHAR* Name, const FString& Value)
+            {
+                if (!Meta.ExtraHeaders.ContainsByPredicate([Name](const FString& Header)
+                    { return Header.Equals(Name, ESearchCase::IgnoreCase); }))
+                {
+                    Meta.ExtraHeaders.Add(Name);
+                    Meta.ExtraValues.Add(Value);
+                }
+            };
+            const FIntProperty* LineProp = FindFProperty<FIntProperty>(Sub->GetClass(), TEXT("LastResolvedCsvLine"));
+            const FIntProperty* SeedProp = FindFProperty<FIntProperty>(Sub->GetClass(), TEXT("LastRandomSeed"));
+            FString OrderMode;
+            if (LineProp && SeedProp && ReadStringProperty(Sub, TEXT("LastOrderMode"), OrderMode))
+            {
+                AddTraceColumn(TEXT("ControlCsvLine"), FString::FromInt(LineProp->GetPropertyValue_InContainer(Sub)));
+                AddTraceColumn(TEXT("OrderMode"), OrderMode);
+                AddTraceColumn(TEXT("RandomSeed"), FString::FromInt(SeedProp->GetPropertyValue_InContainer(Sub)));
+            }
             return Meta;
         }
     }
@@ -342,7 +360,7 @@ FString BuildSessionFilename(const FString& ModeTag, const FString& Session, con
     {
         Parts.Add(Phase);
     }
-    if (!Series.IsEmpty())
+    if (!Series.IsEmpty() && !Series.Equals(ModeTag, ESearchCase::IgnoreCase))
     {
         Parts.Add(Series);
     }

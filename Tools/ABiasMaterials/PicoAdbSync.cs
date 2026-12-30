@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -30,6 +32,20 @@ namespace ABiasMaterials
     internal static class PicoAdbSync
     {
         public const string RemoteExperimentDir = "/sdcard/Android/data/com.abias.picogame/files/ExperimentData";
+        public const string RemoteDatasetsDir = "/sdcard/Android/data/com.abias.picogame/files/ABiasDatasets";
+
+        [DataContract]
+        private sealed class DatasetManifestInfo
+        {
+            [DataMember(Name = "schemaVersion")] public int SchemaVersion { get; set; }
+            [DataMember(Name = "datasetId")] public string DatasetId { get; set; }
+            [DataMember(Name = "version")] public int Version { get; set; }
+            [DataMember(Name = "experimentType")] public string ExperimentType { get; set; }
+            [DataMember(Name = "csvFile")] public string CsvFile { get; set; }
+            [DataMember(Name = "imageDirectory")] public string ImageDirectory { get; set; }
+            [DataMember(Name = "trialCount")] public int TrialCount { get; set; }
+            [DataMember(Name = "imageCount")] public int ImageCount { get; set; }
+        }
 
         public static string LocateAdb(string customPath = null)
         {
@@ -107,6 +123,17 @@ namespace ABiasMaterials
             return devices;
         }
 
+        public static bool IsPackageInstalled(string adbPath, string deviceSerial, string packageName)
+        {
+            if (packageName == null || !Regex.IsMatch(packageName, @"\A[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+\z"))
+                throw new ArgumentException("无效的 Android 应用包名。");
+            var result = RunAdb(adbPath, $"{DeviceArgument(deviceSerial)}shell \"pm list packages {packageName}\"", 15000);
+            if (result.ExitCode != 0)
+                throw new IOException($"查询头显已安装应用失败：{FormatAdbError(result)}");
+            return result.StdOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Any(line => line.Trim() == "package:" + packageName);
+        }
+
         public static AdbPullReport PullIncremental(string adbPath, string deviceSerial, string localDir)
         {
             var report = new AdbPullReport();
@@ -114,7 +141,7 @@ namespace ABiasMaterials
             Directory.CreateDirectory(localDir);
             string root = Path.GetFullPath(localDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                 + Path.DirectorySeparatorChar;
-            var ls = RunAdb(adbPath, $"{devArg}shell \"ls -l {RemoteExperimentDir}\"", 15000);
+            var ls = RunAdb(adbPath, $"{devArg}shell \"ls -l '{RemoteExperimentDir}'\"", 15000);
             if (ls.ExitCode != 0 || ls.StdOut.IndexOf("No such file", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 report.ErrorMessage = "头显上尚未找到实验数据目录（请确认已运行新版 ABias 实验并至少完成一个试次）。";
@@ -125,7 +152,7 @@ namespace ABiasMaterials
             if (remoteFiles.Count == 0)
             {
                 // Fallback to simple name listing if ls -l format differs on some Android builds.
-                var simple = RunAdb(adbPath, $"{devArg}shell \"ls {RemoteExperimentDir}\"", 15000);
+                var simple = RunAdb(adbPath, $"{devArg}shell \"ls '{RemoteExperimentDir}'\"", 15000);
                 if (simple.ExitCode == 0)
                 {
                     foreach (string name in simple.StdOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
@@ -191,7 +218,7 @@ namespace ABiasMaterials
         public static void PushWirelessConfig(string adbPath, string deviceSerial, string serverUrl, string pairCode)
         {
             string devArg = DeviceArgument(deviceSerial);
-            var mkdir = RunAdb(adbPath, $"{devArg}shell \"mkdir -p {RemoteExperimentDir}\"", 10000);
+            var mkdir = RunAdb(adbPath, $"{devArg}shell \"mkdir -p '{RemoteExperimentDir}'\"", 10000);
             if (mkdir.ExitCode != 0)
                 throw new IOException($"创建头显实验目录失败：{mkdir.StdErr} {mkdir.StdOut}".Trim());
 
@@ -211,6 +238,269 @@ namespace ABiasMaterials
                     try { File.Delete(tempFile); } catch { }
                 }
             }
+        }
+
+        public static void WriteActivePlanFile(string datasetRootDir, LocalDatasetEntry dataset, DotProbeActivePlan plan)
+        {
+            if (string.IsNullOrWhiteSpace(datasetRootDir))
+                throw new ArgumentException("材料库目录不能为空。");
+            string root = Path.GetFullPath(datasetRootDir);
+            ValidateDotProbeDataset(dataset, plan, root);
+            byte[] bytes = SerializeActivePlan(plan);
+            string target = Path.Combine(root, "active_plan.json");
+            string temp = Path.Combine(root, ".active_plan." + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                File.WriteAllBytes(temp, bytes);
+                if (File.Exists(target))
+                    File.Replace(temp, target, null);
+                else
+                    File.Move(temp, target);
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                {
+                    try { File.Delete(temp); } catch { }
+                }
+            }
+        }
+
+        public static List<LocalDatasetEntry> ListPublishedDatasets(string datasetRootDir)
+        {
+            var entries = new List<(LocalDatasetEntry Entry, DateTime LastWriteTime)>();
+            if (string.IsNullOrWhiteSpace(datasetRootDir))
+                return new List<LocalDatasetEntry>();
+
+            string root;
+            try { root = Path.GetFullPath(datasetRootDir); }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+            {
+                return new List<LocalDatasetEntry>();
+            }
+            if (!Directory.Exists(root))
+                return new List<LocalDatasetEntry>();
+
+            string[] datasetDirs;
+            try { datasetDirs = Directory.GetDirectories(root); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return new List<LocalDatasetEntry>();
+            }
+
+            foreach (string datasetDir in datasetDirs)
+            {
+                if (!TryNormalizeDatasetId(Path.GetFileName(datasetDir), out string datasetId))
+                    continue;
+                string datasetPath = Path.Combine(root, datasetId);
+                string[] versionDirs;
+                try { versionDirs = Directory.GetDirectories(datasetPath); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                foreach (string versionDir in versionDirs)
+                {
+                    string versionText = Path.GetFileName(versionDir);
+                    if (!int.TryParse(versionText, NumberStyles.None, CultureInfo.InvariantCulture, out int version) ||
+                        version <= 0 || versionText != version.ToString(CultureInfo.InvariantCulture))
+                        continue;
+
+                    string localDir = Path.Combine(datasetPath, versionText);
+                    string manifestPath = Path.Combine(localDir, "dataset.json");
+                    if (!File.Exists(manifestPath))
+                        continue;
+                    var manifest = ReadDatasetManifest(manifestPath);
+                    if (!MatchesDotProbeManifest(manifest, datasetId, version))
+                        continue;
+
+                    DateTime lastWrite;
+                    try { lastWrite = Directory.GetLastWriteTime(localDir); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        lastWrite = DateTime.MinValue;
+                    }
+
+                    entries.Add((new LocalDatasetEntry
+                    {
+                        DatasetId = datasetId,
+                        Version = version,
+                        ExperimentType = manifest.ExperimentType,
+                        TrialCount = Math.Max(0, manifest.TrialCount),
+                        ImageCount = Math.Max(0, manifest.ImageCount),
+                        DirectoryPath = localDir
+                    }, lastWrite));
+                }
+            }
+
+            return entries
+                .OrderByDescending(item => item.LastWriteTime)
+                .ThenByDescending(item => item.Entry.DatasetId, StringComparer.OrdinalIgnoreCase)
+                .ThenByDescending(item => item.Entry.Version)
+                .Select(item => item.Entry)
+                .ToList();
+        }
+
+        public static void PushDatasetAndPlan(string adbPath, string deviceSerial, LocalDatasetEntry dataset, DotProbeActivePlan plan)
+        {
+            string localDir = ValidateDotProbeDataset(dataset, plan);
+            if (!File.Exists(Path.Combine(localDir, "trials.csv")))
+                throw new IOException($"材料包目录缺少 trials.csv：{localDir}");
+            if (!Directory.Exists(Path.Combine(localDir, "images")))
+                throw new IOException($"材料包目录缺少 images 文件夹：{localDir}");
+
+            string devArg = DeviceArgument(deviceSerial);
+            string remoteDataset = $"{RemoteDatasetsDir}/{plan.DatasetId}";
+            string remoteVersion = $"{remoteDataset}/{plan.Version.ToString(CultureInfo.InvariantCulture)}";
+            string backup = remoteVersion + ".old";
+            string incoming = $"{remoteDataset}/.incoming_{DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture)}";
+            string remotePlan = $"{RemoteDatasetsDir}/active_plan.json";
+            string tempPlan = remotePlan + ".tmp";
+            string tempFile = Path.Combine(Path.GetTempPath(), "abias_active_plan_" + Guid.NewGuid().ToString("N") + ".json");
+
+            void Shell(string command, string failure)
+            {
+                var result = RunAdb(adbPath, $"{devArg}shell \"{command}\"", 30000);
+                if (result.ExitCode != 0)
+                    throw new IOException($"{failure}：{FormatAdbError(result)}");
+            }
+
+            bool stagedPlan = false;
+            bool committed = false;
+            try
+            {
+                File.WriteAllBytes(tempFile, SerializeActivePlan(plan));
+                Shell($"mkdir -p '{remoteDataset}' && mkdir '{incoming}'", "创建头显临时材料目录失败");
+                var push = RunAdb(adbPath, $"{devArg}push \"{localDir}/.\" \"{incoming}/\"", 120000);
+                if (push.ExitCode != 0)
+                    throw new IOException($"推送材料包到 PICO 失败：{FormatAdbError(push)}");
+                Shell($"[ -f '{incoming}/dataset.json' ] && [ -f '{incoming}/trials.csv' ]",
+                    "头显临时材料包缺少 dataset.json 或 trials.csv");
+
+                // Stage both transfers before touching the current version.
+                stagedPlan = true;
+                var pushPlan = RunAdb(adbPath, $"{devArg}push \"{tempFile}\" \"{tempPlan}\"", 30000);
+                if (pushPlan.ExitCode != 0)
+                    throw new IOException($"推送头显临时运行计划失败：{FormatAdbError(pushPlan)}");
+
+                // Recover an interrupted rename, then keep the backup until the plan is committed.
+                string activate =
+                    $"[ -f '{tempPlan}' ] && [ ! -d '{remotePlan}' ] && " +
+                    $"( [ -d '{remoteVersion}' ] || [ ! -d '{backup}' ] || mv '{backup}' '{remoteVersion}' ) && " +
+                    $"rm -rf '{backup}' && " +
+                    $"( [ ! -d '{remoteVersion}' ] || mv '{remoteVersion}' '{backup}' ) && " +
+                    $"( if mv '{incoming}' '{remoteVersion}'; then " +
+                    $"mv -f '{tempPlan}' '{remotePlan}' && exit 0; " +
+                    $"mv '{remoteVersion}' '{incoming}' || exit 1; fi; " +
+                    $"if [ -d '{backup}' ]; then mv '{backup}' '{remoteVersion}'; fi; exit 1 )";
+                Shell(activate, "切换头显材料版本或运行计划失败");
+                committed = true;
+            }
+            finally
+            {
+                try
+                {
+                    string cleanup = committed ? $"rm -rf '{backup}'" : $"rm -rf '{incoming}'";
+                    if (!committed && stagedPlan)
+                        cleanup += $" && rm -f '{tempPlan}'";
+                    Shell(cleanup, "清理头显临时文件失败");
+                }
+                catch (Exception ex) { Debug.WriteLine(ex.Message); }
+                try { File.Delete(tempFile); } catch { }
+            }
+        }
+
+        private static string ValidateDotProbeDataset(LocalDatasetEntry dataset, DotProbeActivePlan plan, string root = null)
+        {
+            if (dataset == null || dataset.ExperimentType != "dotProbe")
+                throw new ArgumentException("点探测运行计划只能使用点探测材料包。");
+            if (plan == null)
+                throw new ArgumentException("运行计划不能为空。");
+            if (!TryNormalizeDatasetId(dataset.DatasetId, out string datasetId) ||
+                !TryNormalizeDatasetId(plan.DatasetId, out string planId))
+                throw new ArgumentException("材料包 ID 必须是规范的 D 格式 GUID，不能包含前后空白。");
+            if (plan.Version <= 0 || datasetId != planId || dataset.Version != plan.Version)
+                throw new ArgumentException("运行计划的材料包 ID 或版本无效或与所选材料包不一致。");
+            if (plan.OrderMode != "random" && plan.OrderMode != "sequential")
+                throw new ArgumentException("读取模式 orderMode 只能是 random 或 sequential。");
+            if (plan.LoopCount < 1 || plan.LoopCount > 100)
+                throw new ArgumentException("循环次数 loopCount 必须在 1 到 100 之间。");
+            if (string.IsNullOrWhiteSpace(dataset.DirectoryPath))
+                throw new ArgumentException("材料包目录不能为空。");
+
+            var selected = new DirectoryInfo(dataset.DirectoryPath);
+            root = root ?? selected.Parent?.Parent?.FullName;
+            if (string.IsNullOrWhiteSpace(root))
+                throw new ArgumentException("材料包目录无效。");
+            string localDir = Path.Combine(root, datasetId, plan.Version.ToString(CultureInfo.InvariantCulture));
+            if (!string.Equals(selected.FullName, localDir, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("材料包目录与材料库、材料包 ID 或版本不一致，请刷新材料包列表。");
+            var manifest = ReadDatasetManifest(Path.Combine(localDir, "dataset.json"));
+            if (!MatchesDotProbeManifest(manifest, datasetId, plan.Version))
+                throw new InvalidDataException($"材料包清单无效或不是所选点探测材料包：{localDir}");
+            plan.DatasetId = planId;
+            return localDir;
+        }
+
+        private static bool MatchesDotProbeManifest(DatasetManifestInfo manifest, string datasetId, int version)
+        {
+            return manifest != null && manifest.SchemaVersion == 1 && manifest.Version == version &&
+                manifest.ExperimentType == "dotProbe" &&
+                TryNormalizeDatasetId(manifest.DatasetId, out string manifestId) && manifestId == datasetId;
+        }
+
+        private static bool TryNormalizeDatasetId(string raw, out string datasetId)
+        {
+            datasetId = null;
+            if (!Guid.TryParseExact(raw, "D", out var parsed) ||
+                !string.Equals(raw, parsed.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                return false;
+            datasetId = parsed.ToString("D");
+            return true;
+        }
+
+        private static byte[] SerializeActivePlan(DotProbeActivePlan plan)
+        {
+            if (string.IsNullOrWhiteSpace(plan.UpdatedAt))
+                plan.UpdatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            var serializer = new DataContractJsonSerializer(typeof(DotProbeActivePlan));
+            using (var stream = new MemoryStream())
+            {
+                serializer.WriteObject(stream, plan);
+                byte[] bytes = stream.ToArray();
+                if (bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf)
+                    return bytes.Skip(3).ToArray();
+                return bytes;
+            }
+        }
+
+        private static DatasetManifestInfo ReadDatasetManifest(string manifestPath)
+        {
+            try
+            {
+                var info = new FileInfo(manifestPath);
+                if (info.Length <= 0 || info.Length > 1024 * 1024)
+                    return null;
+                using (var stream = File.OpenRead(manifestPath))
+                {
+                    var serializer = new DataContractJsonSerializer(typeof(DatasetManifestInfo));
+                    return serializer.ReadObject(stream) as DatasetManifestInfo;
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                ex is SerializationException || ex is InvalidCastException || ex is FormatException ||
+                ex is NotSupportedException || ex is InvalidOperationException || ex is ArgumentException ||
+                ex is System.Xml.XmlException)
+            {
+                return null;
+            }
+        }
+
+        private static string FormatAdbError((int ExitCode, string StdOut, string StdErr) result)
+        {
+            string message = $"{result.StdErr} {result.StdOut}".Trim();
+            return string.IsNullOrWhiteSpace(message) ? $"ADB 退出码 {result.ExitCode}。" : message;
         }
 
         private static Dictionary<string, long> ParseRemoteCsvListing(string lsOutput)
