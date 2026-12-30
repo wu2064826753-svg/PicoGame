@@ -21,6 +21,7 @@
 /Tools/__pycache__/
 
 # Generated IDE projects and local settings
+/Config/UserEngine.ini
 /.vs/
 /.idea/
 /*.sln

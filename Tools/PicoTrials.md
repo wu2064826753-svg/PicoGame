@@ -1,24 +1,30 @@
 # PICO 点探测实验数据
 
-## 电梯门材料导入验收
+## 电梯门材料导入与随机/顺序出题
 
-用桌面程序导入点探测材料包后，在本机的 `Config/DefaultGame.ini` 末尾添加以下配置。填写导入版本目录中 `dataset.json` 的 `datasetId` 和 `version`，然后重新打开工程。
+推荐使用桌面工具 `Tools/ABiasMaterials/Release/ABiasMaterials.exe`（或绿色包 `PortableDist/ABiasMaterials.exe`）直接导入 [ControlList](../ControlList/README.md) 下的控制表并推送到 PICO，**无需再手改 `Config/DefaultGame.ini` 或重新打包 APK**：
 
-```ini
-[ABias.DotProbe]
-DatasetId=<导入材料的 ID>
-Version=1
-```
-
-测试用的是 Unity 原版 `tt1.csv`，包含一条试次、两张图片，目标位置为左。一行材料会在现有区段内重复使用。本机导入的材料位于 `Saved/ABiasDatasets`。
-
-打开 `L_Office`，从「开始游戏」进入点探测。提示图出现时，左右电梯门会显示试次表对应位置的图片。可在输出日志搜索 `LogABiasDotProbe` 核对 CSV 行、两张图的相对路径和目标方向。在 UE 5.6.1 的 PIE 验证中，第一条试次读取了 CSV 第 2 行，两张导入纹理都已绑定到相应电梯门的 `PhotoTexture` 材质参数，目标为左。PICO 真机验收待进行。
+1. 在「材料导入」页选择试次控制表（如 `ControlList/前后测/正式/pre_formal.csv`，会自动填入 `ControlList` 图片根目录），点「检查并导入」。
+2. 在左侧下方「实机出题顺序与推送到 PICO」区选择该材料包，设置 **随机读取（分轮无放回洗牌）** / **顺序读取**、循环开关与循环次数、防跨轮连号、随机种子（`0` 为每次自动随机）。
+3. 点击「写入本地配置（供编辑器测试）」或「一键推送材料包与配置到 PICO（USB）」，将材料包与 `active_plan.json` 写入 `ABiasDatasets/`（PICO 路径为 `/sdcard/Android/data/com.abias.picogame/files/ABiasDatasets/`）。
+4. UE 运行时优先读取 `active_plan.json`（不存在时仍回退兼容 `Config/DefaultGame.ini` 的 `[ABias.DotProbe]`），每试次整行绑定读取左图、右图、靶点与控制表 D–J 列，并在导出 CSV 中自动附带 `ControlCsvLine`、`OrderMode`、`RandomSeed` 溯源列。
+5. 控制表前 9 列为点探测标准表头，第 10 列起支持追加伪随机间隔等自定义扩展列（不得与导出保留字段重名）。若需蓝图按计划试次总数自动结束，可调用 `GetDotProbeScheduleInfo` 或 `IsDotProbeScheduleCompleted`。
 
 ## 取回结果
 
-1. 在已安装本版本游戏的 PICO 上进行实验。第一次进入反馈阶段时创建 CSV，此后每个试次追加一行并关闭文件。没有学号、电话或组别字段。
+### 方式一（推荐）：使用 Windows 桌面工具 `Tools/ABiasMaterials/Release/ABiasMaterials.exe`
+
+双击打开后点击右上角 **「数据导出」**（不依赖 Python 或完整 Android SDK）：
+1. **USB 增量拉取**：连接开启 USB 调试的 PICO 头显，点击「刷新」→「从 PICO 增量拉取数据（USB）」。如需拷贝给其他普通 Windows 电脑使用，先在本机运行 `Tools/ABiasMaterials/PackageRelease.bat` 生成自带精简 `adb` 的 `PortableDist/` 文件夹。
+2. **局域网无线接收**：在桌面工具开启「无线接收」（默认启用 4 位配对码校验），插一次 USB 点「通过 USB 写入无线配置到 PICO」后即可拔线；之后头显在同局域网内完成试次会自动异步推送到电脑（本地 CSV 始终先落盘，断网不丢数据）。
+3. **被试信息对齐与可调 RT 筛选**：支持导入被试名单 CSV（`被试编号/UID`、`学号`、`电话号码`、`组别`）一一绑定或双击补录；默认沿用游戏蓝图变量 `MinRT_ms` / `MaxRT_ms` / `TargetLimit_ms`，也可在桌面端随时调整区间重算有效数据。
+4. **科研 Excel 导出**：支持按规范单场独立导出（前测/训练/后测 × 练习/正式分开输出）以及多场一键合并总表，每份 `.xlsx` 自动生成 4 张表：`有效实验数据`、`全部原始数据`（保留头显原始 `ValidRT` 与桌面筛选分列）、`场次汇总统计`、`数据来源说明`。
+
+### 方式二（命令行备用）：使用 `ExportPicoTrials.bat` / `adb pull`
+
+1. 在已安装本版本游戏的 PICO 上进行实验。第一次进入反馈阶段时创建 CSV，此后每个试次追加一行并关闭文件。
 2. 实验结束后，使用数据线连接一台已开启 USB 调试的头显，允许本机调试。双击 `Tools/ExportPicoTrials.bat`。脚本使用本机 UE 5.6 自带的 Python 3 和 Android SDK 的 ADB，也支持 PATH 中的 python、adb。
-3. 打开的 `Saved/PicoExports/取回时间/` 中包含头显历次 CSV 和逐文件转换的 XLSX。每次取回都是全量备份，合并分析时请按原文件名去重，保留同名文件的完整版本。正式数据请另存到项目外，清理 Saved 或卸载应用前先备份。
+3. 打开的 `Saved/PicoExports/取回时间/` 中包含头显历次 CSV 和逐文件转换的 XLSX。正式数据请另存到项目外，清理 Saved 或卸载应用前先备份。
 
 头显路径为 `/sdcard/Android/data/com.abias.picogame/files/ExperimentData/`。只取 CSV 可以运行以下命令。
 

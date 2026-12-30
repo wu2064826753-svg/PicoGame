@@ -1,3 +1,4 @@
+using System.IO;
 using UnrealBuildTool;
 
 public class TrialExport : ModuleRules
@@ -6,6 +7,11 @@ public class TrialExport : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine" });
-        PrivateDependencyModuleNames.Add("UMG");
+        PrivateDependencyModuleNames.AddRange(new[] { "UMG", "HTTP", "Sockets", "Networking", "Json", "JsonUtilities" });
+
+        if (Target.Platform == UnrealTargetPlatform.Android)
+        {
+            AdditionalPropertiesForReceipt.Add("AndroidPlugin", Path.Combine(PluginDirectory, "TrialExport_UPL.xml"));
+        }
     }
 }

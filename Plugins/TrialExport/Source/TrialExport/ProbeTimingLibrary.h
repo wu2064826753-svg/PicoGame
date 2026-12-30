@@ -20,4 +20,10 @@ public:
     UFUNCTION(BlueprintPure, Category="Experiment|Timing", meta=(WorldContext="WorldContextObject"))
     static bool IsProbeResponseOpen(const UObject* WorldContextObject, bool WaitingForChest,
         double TargetStartTime, double TargetTime);
+
+    /** Internal helper for TrialExportLibrary to read the latched UTC target onset timestamp without clearing it. */
+    static bool PeekLatchedTargetOnsetUtc(int64 TrialIndex, FDateTime& OutOnsetUtc);
+
+    /** Internal helper for TrialExportLibrary to clear the latched timestamp after the row has been written. */
+    static void ClearLatchedTargetOnsetUtc(int64 TrialIndex);
 };

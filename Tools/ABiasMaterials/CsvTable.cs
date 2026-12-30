@@ -41,6 +41,16 @@ namespace ABiasMaterials
         private static readonly string[] VisualSearch = { "左上图", "右上图", "左下图", "右下图", "性别",
             "图片", "情绪面孔位置", "正确面孔位置" };
 
+        private static readonly HashSet<string> ReservedExportHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "TimeUTC", "SubjectUID", "StudentId", "Phone", "Group", "Module", "Phase", "Series", "Trial",
+            "LeftImage", "RightImage", "TopLeftImage", "TopRightImage", "BottomLeftImage", "BottomRightImage",
+            "Target", "TargetCongruent", "RESP", "RT_ms", "TargetOnsetUTC", "ResponseUTC", "ACC", "Timeout",
+            "ValidRT", "OriginalValidRT", "DesktopValidRT", "FilterReason", "AppliedMinRT_ms", "AppliedMaxRT_ms",
+            "Fixation_ms", "Interval1_ms", "Interval3_ms", "Cue_ms", "Interval2_ms", "TargetLimit_ms",
+            "Feedback_ms", "MinRT_ms", "MaxRT_ms", "RTOrigin", "EyeGazeData", "ControlCsvLine", "OrderMode", "RandomSeed"
+        };
+
         private CsvTable(string[] headers, IReadOnlyList<CsvRow> rows, string experimentType)
         {
             Headers = headers;
@@ -74,8 +84,17 @@ namespace ABiasMaterials
                 throw new InvalidDataException("CSV 缺少表头。");
             string[] headers = records[0].Cells.Select(value => value.Trim()).ToArray();
             var rows = records.Skip(1).ToList();
-            string type = headers.SequenceEqual(DotProbe) ? "dotProbe" :
-                headers.SequenceEqual(VisualSearch) ? "visualSearch" : null;
+            string type = null;
+            if (headers.Length >= DotProbe.Length && headers.Take(DotProbe.Length).SequenceEqual(DotProbe))
+            {
+                type = "dotProbe";
+                ValidateExtraHeaders(headers, DotProbe.Length);
+            }
+            else if (headers.Length >= VisualSearch.Length && headers.Take(VisualSearch.Length).SequenceEqual(VisualSearch))
+            {
+                type = "visualSearch";
+                ValidateExtraHeaders(headers, VisualSearch.Length);
+            }
             if (requireExperiment && (type == null || rows.Count == 0))
             {
                 throw new InvalidDataException(type == null
@@ -89,6 +108,13 @@ namespace ABiasMaterials
                     throw new InvalidDataException($"第 {row.Line} 行有 {row.Cells.Length} 列，表头有 {headers.Length} 列。");
                 if (!requireExperiment)
                     continue;
+                if (type == "dotProbe")
+                {
+                    string position = row.Cells[2].Trim();
+                    if (!IsLeftPosition(position) && !IsRightPosition(position))
+                        throw new InvalidDataException(
+                            $"第 {row.Line} 行，第 3 列探测点位置“{position}”无效，须填写 左、右、Left 或 Right（忽略大小写）。");
+                }
                 int imageColumns = type == "dotProbe" ? 2 : 4;
                 for (int column = 0; column < imageColumns; ++column)
                 {
@@ -101,6 +127,37 @@ namespace ABiasMaterials
                     throw new InvalidDataException($"第 {row.Line} 行，第 8 列的正确面孔位置须填写 1、2、3 或 4。");
             }
             return new CsvTable(headers, rows, type);
+        }
+
+        private static void ValidateExtraHeaders(string[] headers, int baseCount)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; index < headers.Length; ++index)
+            {
+                string header = headers[index];
+                if (index >= baseCount && string.IsNullOrWhiteSpace(header))
+                    throw new InvalidDataException($"第 {index + 1} 列扩展表头不能为空。");
+                if (index >= baseCount && ReservedExportHeaders.Contains(header))
+                    throw new InvalidDataException($"第 {index + 1} 列扩展表头“{header}”是导出保留字段，请更名。");
+                if (!seen.Add(header))
+                {
+                    throw new InvalidDataException(index >= baseCount
+                        ? $"第 {index + 1} 列扩展表头“{header}”与已有表头重名（忽略大小写）。"
+                        : $"第 {index + 1} 列表头“{header}”重复。");
+                }
+            }
+        }
+
+        private static bool IsLeftPosition(string position)
+        {
+            return string.Equals(position, "左", StringComparison.Ordinal) ||
+                string.Equals(position, "Left", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsRightPosition(string position)
+        {
+            return string.Equals(position, "右", StringComparison.Ordinal) ||
+                string.Equals(position, "Right", StringComparison.OrdinalIgnoreCase);
         }
 
         public static bool IsRelativeImagePath(string path)

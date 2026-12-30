@@ -5,11 +5,17 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "HAL/CriticalSection.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/ScopeLock.h"
 
 namespace
 {
 const FName ChestSocket(TEXT("spine_03"));
+FCriticalSection GLatchMutex;
+int64 GLatchedTrialIndex = -1;
+FDateTime GLatchedOnsetUtc;
+bool GbHasLatchedOnset = false;
 
 bool ChestRayClear(AActor* Enemy, AActor* LeftDoor, AActor* RightDoor)
 {
@@ -81,6 +87,16 @@ bool UProbeTimingLibrary::IsProbeChestVisible(AActor* Enemy, AActor* LeftDoor, A
     double OpeningStartTime, int64 TrialIndex)
 {
     const bool Visible = ChestRayClear(Enemy, LeftDoor, RightDoor);
+    if (Visible)
+    {
+        FScopeLock Lock(&GLatchMutex);
+        if (!GbHasLatchedOnset || GLatchedTrialIndex != TrialIndex)
+        {
+            GLatchedTrialIndex = TrialIndex;
+            GLatchedOnsetUtc = FDateTime::UtcNow();
+            GbHasLatchedOnset = true;
+        }
+    }
     if (IsValid(Enemy))
     {
         const double WaitMs = (UGameplayStatics::GetRealTimeSeconds(Enemy) - OpeningStartTime) * 1000.0;
@@ -103,4 +119,26 @@ bool UProbeTimingLibrary::IsProbeResponseOpen(const UObject* WorldContextObject,
     if (WaitingForChest) return false;
     const double RT = (UGameplayStatics::GetRealTimeSeconds(WorldContextObject) - TargetStartTime) * 1000.0;
     return RT >= 0.0 && RT <= TargetTime;
+}
+
+bool UProbeTimingLibrary::PeekLatchedTargetOnsetUtc(int64 TrialIndex, FDateTime& OutOnsetUtc)
+{
+    FScopeLock Lock(&GLatchMutex);
+    if (GbHasLatchedOnset && GLatchedTrialIndex == TrialIndex)
+    {
+        OutOnsetUtc = GLatchedOnsetUtc;
+        return true;
+    }
+    return false;
+}
+
+void UProbeTimingLibrary::ClearLatchedTargetOnsetUtc(int64 TrialIndex)
+{
+    FScopeLock Lock(&GLatchMutex);
+    if (GbHasLatchedOnset && GLatchedTrialIndex == TrialIndex)
+    {
+        GbHasLatchedOnset = false;
+        GLatchedTrialIndex = -1;
+        GLatchedOnsetUtc = FDateTime();
+    }
 }
