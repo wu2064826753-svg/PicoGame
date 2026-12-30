@@ -20,6 +20,7 @@ namespace ABiasMaterials
     public partial class MainWindow : Window
     {
         private GlassWindowHelper glass;
+        private bool desktopBackdrop;
         private bool ready;
         private bool importing;
         private bool pushBusy;
@@ -44,6 +45,10 @@ namespace ABiasMaterials
         private ExportWorkspaceMetadata exportMetadata = new ExportWorkspaceMetadata();
         private string lastExportOutputDir;
         private List<PicoDeviceInfo> detectedDevices = new List<PicoDeviceInfo>();
+
+        // Expose the named visual across the GlassCard template namescope.
+        public FrameworkElement GlassSource => BackdropSource;
+        private bool IsBusy => importing || exportBusy || pushBusy;
 
         public MainWindow()
         {
@@ -73,6 +78,7 @@ namespace ABiasMaterials
             glass = new GlassWindowHelper(this, CanvasLayer);
             glass.RegisterSessionNotification();
             glass.LayoutChanged += ScheduleWindowLayoutUpdate;
+            glass.GlassChanged += ApplyBackdrop;
             UpdateWindowLayout();
         }
 
@@ -81,10 +87,27 @@ namespace ABiasMaterials
             if (glass != null)
             {
                 glass.LayoutChanged -= ScheduleWindowLayoutUpdate;
+                glass.GlassChanged -= ApplyBackdrop;
                 glass.Dispose();
                 glass = null;
             }
             base.OnClosed(e);
+        }
+
+        private void ToggleBackdrop(object sender, RoutedEventArgs args)
+        {
+            desktopBackdrop = !desktopBackdrop;
+            ApplyBackdrop();
+        }
+
+        private void ApplyBackdrop()
+        {
+            bool fallback = desktopBackdrop && glass?.IsGlassEnabled != true;
+            BackdropSource.Visibility = desktopBackdrop ? Visibility.Collapsed : Visibility.Visible;
+            ChampagneLight.Visibility = fallback ? Visibility.Visible : Visibility.Collapsed;
+            ThemeBackdropButton.SetResourceReference(ForegroundProperty, desktopBackdrop ? "StatusDotBrush" : "PaperBrush");
+            ThemeBackdropButton.ToolTip = "切换磨砂背景：Sunstill 暖影百叶 / 桌面实时穿透\n当前：" +
+                (!desktopBackdrop ? "Sunstill 暖影百叶" : fallback ? "香槟柔光" : "桌面实时穿透");
         }
 
         private void UpdateWindowLayout()
@@ -368,15 +391,22 @@ namespace ABiasMaterials
             bool hasSource = CurrentMode == ImportMode.Images
                 ? selectedImages.Length > 0
                 : currentTable != null && (CurrentMode == ImportMode.Csv || !string.IsNullOrWhiteSpace(ImageRootPath.Text));
-            ImportButton.IsEnabled = !importing && hasSource && !string.IsNullOrWhiteSpace(DestinationPath.Text);
+            ImportButton.IsEnabled = !IsBusy && hasSource && !string.IsNullOrWhiteSpace(DestinationPath.Text);
+        }
+
+        private void SetImportBusy(bool busy)
+        {
+            importing = busy;
+            InputPanel.IsEnabled = !IsBusy;
+            UpdateBusyFeedback();
+            UpdateImportButton();
         }
 
         private async void ImportFiles(object sender, RoutedEventArgs args)
         {
+            if (IsBusy) return;
             var request = new ImportRequest(CurrentMode, CsvPath.Text, ImageRootPath.Text, selectedImages, DestinationPath.Text);
-            importing = true;
-            UpdateBusyFeedback();
-            InputPanel.IsEnabled = false;
+            SetImportBusy(true);
             Issues.Visibility = Visibility.Collapsed;
             OpenResult.IsEnabled = false;
             savedFolder = null;
@@ -407,10 +437,7 @@ namespace ABiasMaterials
             }
             finally
             {
-                importing = false;
-                UpdateBusyFeedback();
-                InputPanel.IsEnabled = true;
-                UpdateImportButton();
+                SetImportBusy(false);
             }
         }
 
@@ -549,7 +576,7 @@ namespace ABiasMaterials
 
         private void RefreshPublishedDatasetsClick(object sender, RoutedEventArgs args)
         {
-            if (importing || pushBusy) return;
+            if (IsBusy) return;
             if (!TryReloadPublishedDatasets(null, out int count, out string errorMessage))
             {
                 SetStatus($"读取已发布材料包列表失败：{errorMessage}", true);
@@ -608,7 +635,7 @@ namespace ABiasMaterials
 
         private void WriteLocalActivePlan(object sender, RoutedEventArgs args)
         {
-            if (importing || pushBusy) return;
+            if (IsBusy) return;
             if (!TryBuildActivePlan(out var dataset, out var plan)) return;
             try
             {
@@ -625,7 +652,7 @@ namespace ABiasMaterials
 
         private async void PushDatasetToPico(object sender, RoutedEventArgs args)
         {
-            if (importing || pushBusy) return;
+            if (IsBusy) return;
             if (!TryBuildActivePlan(out var dataset, out var plan)) return;
             string adbPath = PicoAdbSync.LocateAdb(LocalInstallation.GetCustomAdbPath());
             if (adbPath == null)
@@ -677,8 +704,9 @@ namespace ABiasMaterials
         private void SetPushBusy(bool busy)
         {
             pushBusy = busy;
-            InputPanel.IsEnabled = !busy;
+            InputPanel.IsEnabled = !IsBusy;
             UpdateBusyFeedback();
+            UpdateImportButton();
         }
 
         #endregion
@@ -688,7 +716,7 @@ namespace ABiasMaterials
         private async void ToggleExportWorkspace(object sender, RoutedEventArgs args)
         {
             bool showExport = sender == ExportModeButton;
-            if (exportBusy || pushBusy || showExport == inExportMode) return;
+            if (IsBusy || showExport == inExportMode) return;
             inExportMode = showExport;
             ImportWorkspaceGrid.Visibility = inExportMode ? Visibility.Collapsed : Visibility.Visible;
             ExportWorkspaceGrid.Visibility = inExportMode ? Visibility.Visible : Visibility.Collapsed;
@@ -718,10 +746,14 @@ namespace ABiasMaterials
 
         private void ChooseExportWorkspace(object sender, RoutedEventArgs args)
         {
-            if (exportBusy) return;
+            if (IsBusy) return;
             string selected = ChooseFolder("选择 PICO 实验数据的保存仓库目录。", ExportDirBox.Text);
             if (selected == null) return;
-            bool previousMetadataSaved = PersistExportMetadata(out string persistError);
+            if (!PersistExportMetadata(out string persistError))
+            {
+                SetStatus($"保存当前仓库元数据失败，已取消切换仓库：{persistError}", true);
+                return;
+            }
             try
             {
                 if (wirelessServer.IsRunning)
@@ -736,8 +768,6 @@ namespace ABiasMaterials
             lastExportOutputDir = null;
             try { LocalInstallation.RememberExportWorkspace(selected); } catch { }
             LoadExportWorkspaceFromDisk();
-            if (!previousMetadataSaved)
-                SetMetadataPersistFailure(persistError);
         }
 
         private void LoadExportWorkspaceFromDisk()
@@ -751,6 +781,7 @@ namespace ABiasMaterials
             }
             catch (Exception ex)
             {
+                exportMetadataLoadFailed = true;
                 SetStatus($"仓库加载失败，已暂停保存元数据：{ex.Message}", true);
             }
         }
@@ -975,19 +1006,20 @@ namespace ABiasMaterials
             ExportWorkspaceGrid.IsEnabled = !busy;
             ExportFooterButtons.IsEnabled = !busy;
             UpdateBusyFeedback();
+            UpdateImportButton();
         }
 
         private void UpdateBusyFeedback()
         {
-            bool navigationLocked = exportBusy || pushBusy;
-            BusyProgress.Visibility = importing || navigationLocked ? Visibility.Visible : Visibility.Collapsed;
-            ImportNavButton.IsEnabled = !navigationLocked;
-            ExportModeButton.IsEnabled = !navigationLocked;
+            bool busy = IsBusy;
+            BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            ImportNavButton.IsEnabled = !busy;
+            ExportModeButton.IsEnabled = !busy;
         }
 
         private async void PullFromPicoUsb(object sender, RoutedEventArgs args)
         {
-            if (exportBusy) return;
+            if (IsBusy) return;
             string adbPath = PicoAdbSync.LocateAdb(LocalInstallation.GetCustomAdbPath());
             if (adbPath == null)
             {
@@ -1110,7 +1142,7 @@ namespace ABiasMaterials
                 return;
             }
 
-            if (exportBusy) return;
+            if (IsBusy) return;
             string previousIp = (WirelessIpCombo.SelectedItem as LanAddressOption)?.Address;
             string ip = RefreshWirelessAddresses();
             if (ip == null)
@@ -1278,13 +1310,13 @@ namespace ABiasMaterials
 
         private void FilterOptionChanged(object sender, RoutedEventArgs args)
         {
-            if (!ready || !inExportMode || exportBusy) return;
+            if (!ready || !inExportMode || IsBusy) return;
             ReapplyFilterToAllSessions();
         }
 
         private void FilterTextLostFocus(object sender, RoutedEventArgs args)
         {
-            if (!ready || !inExportMode || exportBusy) return;
+            if (!ready || !inExportMode || IsBusy) return;
             ReapplyFilterToAllSessions();
         }
 
@@ -1487,7 +1519,7 @@ namespace ABiasMaterials
 
         private async void ExportSelectedSingleExcels(object sender, RoutedEventArgs args)
         {
-            if (exportBusy || !TryReadFilter(out var filter)) return;
+            if (IsBusy || !TryReadFilter(out var filter)) return;
             var chosen = sessions.Where(s => s.IsSelected).ToList();
             if (chosen.Count == 0)
             {
@@ -1525,7 +1557,7 @@ namespace ABiasMaterials
 
         private async void ExportSelectedMergedExcel(object sender, RoutedEventArgs args)
         {
-            if (exportBusy || !TryReadFilter(out var filter)) return;
+            if (IsBusy || !TryReadFilter(out var filter)) return;
             var chosen = sessions.Where(s => s.IsSelected).ToList();
             if (chosen.Count == 0)
             {
@@ -1602,7 +1634,12 @@ namespace ABiasMaterials
         private bool PersistExportMetadata(out string errorMessage)
         {
             errorMessage = null;
-            if (!exportWorkspaceLoaded || exportMetadataLoadFailed ||
+            if (exportMetadataLoadFailed)
+            {
+                errorMessage = "上次读取仓库元数据失败，为避免覆盖原数据已暂停写回；请修复元数据文件后重新加载仓库。";
+                return false;
+            }
+            if (!exportWorkspaceLoaded ||
                 !string.Equals(loadedWorkspaceRoot, ExportDirBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
                 return true;
 
@@ -1633,7 +1670,7 @@ namespace ABiasMaterials
 
         protected override void OnClosing(CancelEventArgs args)
         {
-            if (importing || exportBusy || pushBusy)
+            if (IsBusy)
             {
                 args.Cancel = true;
                 SetStatus("请等当前导入/导出/推送任务结束后再关闭。");
@@ -1649,9 +1686,9 @@ namespace ABiasMaterials
         {
             Status.Text = text;
             Status.ToolTip = text;
-            Status.SetResourceReference(TextBlock.ForegroundProperty, error ? "ErrorBrush" : success ? "SuccessBrush" : "InkBrush");
-            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, error ? "ErrorBrush" : success ? "SuccessBrush" : "AmberBrush");
-            StatusHalo.SetResourceReference(Border.BackgroundProperty, error ? "ErrorGlassBrush" : success ? "SuccessGlassBrush" : "AmberGlassBrush");
+            Status.SetResourceReference(TextBlock.ForegroundProperty, error ? "StatusErrorBrush" : success ? "StatusSuccessBrush" : "PaperBrush");
+            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, error ? "ErrorDotBrush" : success ? "SuccessDotBrush" : "StatusDotBrush");
+            StatusHalo.SetResourceReference(Border.BackgroundProperty, error ? "ErrorHaloBrush" : success ? "SuccessGlassBrush" : "StatusHaloBrush");
         }
 
         private sealed class FilePreview

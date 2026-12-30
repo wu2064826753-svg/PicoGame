@@ -14,7 +14,7 @@ namespace ABiasMaterials
         private const int DwmImmersiveDarkMode = 20;
         private const int DwmCornerPreference = 33;
         private const int DwmSystemBackdrop = 38;
-        private const int BackdropNone = 1, Mica = 2, Acrylic = 3;
+        private const int BackdropNone = 1, Acrylic = 3;
         private const int AccentDisabled = 0, AccentBlur = 3, AccentAcrylic = 4;
         private const int WcaAccentPolicy = 19;
         private const int RemoteSession = 0x1000;
@@ -30,6 +30,7 @@ namespace ABiasMaterials
 
         public bool IsGlassEnabled { get; private set; }
         public event Action LayoutChanged;
+        public event Action GlassChanged;
 
         public GlassWindowHelper(Window window, FrameworkElement canvas)
         {
@@ -88,8 +89,8 @@ namespace ABiasMaterials
                                             "EnableTransparency", 1) != 0)
                 {
                     usingAccent = false;
-                    enabled = build >= 22621 && (TryAttribute(hwnd, DwmSystemBackdrop, Acrylic) ||
-                                                 TryAttribute(hwnd, DwmSystemBackdrop, Mica));
+                    // Mica samples wallpaper only. Prefer live accent blur if system Acrylic is unavailable.
+                    enabled = build >= 22621 && TryAttribute(hwnd, DwmSystemBackdrop, Acrylic);
                     if (!enabled)
                     {
                         usingAccent = true;
@@ -104,9 +105,11 @@ namespace ABiasMaterials
                 enabled = false;
             }
 
+            bool changed = IsGlassEnabled != enabled;
             IsGlassEnabled = enabled;
             canvas.SetResourceReference(System.Windows.Controls.Panel.BackgroundProperty,
                 IsGlassEnabled ? "GlassCanvasBrush" : "FallbackCanvasBrush");
+            if (changed) GlassChanged?.Invoke();
         }
 
         private void ScheduleLayoutUpdate()
@@ -233,6 +236,7 @@ namespace ABiasMaterials
             disposed = true;
             UnregisterSessionNotification();
             LayoutChanged = null;
+            GlassChanged = null;
             if (!source.IsDisposed) source.RemoveHook(WindowMessage);
         }
 
