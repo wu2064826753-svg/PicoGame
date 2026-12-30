@@ -41,14 +41,17 @@ namespace ABiasMaterials
         private static readonly string[] VisualSearch = { "左上图", "右上图", "左下图", "右下图", "性别",
             "图片", "情绪面孔位置", "正确面孔位置" };
 
-        private static readonly HashSet<string> ReservedExportHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        private static readonly Dictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            "TimeUTC", "SubjectUID", "StudentId", "Phone", "Group", "Module", "Phase", "Series", "Trial",
-            "LeftImage", "RightImage", "TopLeftImage", "TopRightImage", "BottomLeftImage", "BottomRightImage",
-            "Target", "TargetCongruent", "RESP", "RT_ms", "TargetOnsetUTC", "ResponseUTC", "ACC", "Timeout",
-            "ValidRT", "OriginalValidRT", "DesktopValidRT", "FilterReason", "AppliedMinRT_ms", "AppliedMaxRT_ms",
-            "Fixation_ms", "Interval1_ms", "Interval3_ms", "Cue_ms", "Interval2_ms", "TargetLimit_ms",
-            "Feedback_ms", "MinRT_ms", "MaxRT_ms", "RTOrigin", "EyeGazeData", "ControlCsvLine", "OrderMode", "RandomSeed"
+            ["left_pic"] = DotProbe[0], ["leftpic"] = DotProbe[0], ["left_image"] = DotProbe[0], ["leftimage"] = DotProbe[0],
+            ["right_pic"] = DotProbe[1], ["rightpic"] = DotProbe[1], ["right_image"] = DotProbe[1], ["rightimage"] = DotProbe[1],
+            ["target"] = DotProbe[2], ["probe_pos"] = DotProbe[2], ["probepos"] = DotProbe[2],
+            ["gender"] = DotProbe[3], ["sex"] = DotProbe[3],
+            ["情绪面孔类型"] = DotProbe[4], ["emotion"] = DotProbe[4], ["emotion_type"] = DotProbe[4],
+            ["face_pos"] = DotProbe[5], ["emotion_pos"] = DotProbe[5],
+            ["pic"] = DotProbe[6], ["image_id"] = DotProbe[6], ["img_id"] = DotProbe[6],
+            ["congruency"] = DotProbe[7], ["target_congruent"] = DotProbe[7],
+            ["condition"] = DotProbe[8], ["control_condition"] = DotProbe[8]
         };
 
         private CsvTable(string[] headers, IReadOnlyList<CsvRow> rows, string experimentType)
@@ -62,7 +65,129 @@ namespace ABiasMaterials
         public IReadOnlyList<CsvRow> Rows { get; }
         public string ExperimentType { get; }
         public string DisplayType => ExperimentType == "dotProbe" ? "点探测" :
-            ExperimentType == "visualSearch" ? "视觉搜索" : "CSV";
+            ExperimentType == "visualSearch" ? "视觉搜索" : "表格";
+
+        internal static bool HasExperimentHeader(string[] headers)
+        {
+            try
+            {
+                return Identify(headers, out _) != null;
+            }
+            catch (InvalidDataException)
+            {
+                return false;
+            }
+        }
+
+        private static string NormalizeHeader(string header)
+        {
+            string name = (header ?? "").Trim().ToLowerInvariant();
+            if (name.StartsWith("prac_", StringComparison.Ordinal))
+                name = name.Substring("prac_".Length);
+            else if (name.StartsWith("pra_", StringComparison.Ordinal))
+                name = name.Substring("pra_".Length);
+            int suffix = name.LastIndexOf('_');
+            if (suffix > 0 && suffix < name.Length - 1)
+            {
+                bool digits = true;
+                for (int i = suffix + 1; i < name.Length; i++)
+                {
+                    if (name[i] < '0' || name[i] > '9')
+                    {
+                        digits = false;
+                        break;
+                    }
+                }
+                while (digits)
+                {
+                    name = name.Substring(0, suffix);
+                    suffix = name.LastIndexOf('_');
+                    if (suffix <= 0 || suffix >= name.Length - 1)
+                    {
+                        digits = false;
+                        break;
+                    }
+                    for (int i = suffix + 1; i < name.Length; i++)
+                    {
+                        if (name[i] < '0' || name[i] > '9')
+                        {
+                            digits = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            return name;
+        }
+
+        private static bool TryResolveStandard(string name, out string standard)
+        {
+            if (Aliases.TryGetValue(name, out standard))
+                return true;
+            foreach (string field in DotProbe)
+            {
+                if (string.Equals(field, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    standard = field;
+                    return true;
+                }
+            }
+            foreach (string field in VisualSearch)
+            {
+                if (string.Equals(field, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    standard = field;
+                    return true;
+                }
+            }
+            standard = null;
+            return false;
+        }
+
+        private static string Identify(string[] headers, out int[] columns)
+        {
+            var lookup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < headers.Length; i++)
+            {
+                string name = NormalizeHeader(headers[i]);
+                if (!TryResolveStandard(name, out string standard))
+                    continue;
+                if (lookup.TryGetValue(standard, out int existing))
+                    throw new InvalidDataException(
+                        $"表头第 {existing + 1} 列与第 {i + 1} 列都映射到标准字段「{standard}」，请删除或重命名重复列。");
+                lookup.Add(standard, i);
+            }
+            foreach (var schema in new[] { DotProbe, VisualSearch })
+            {
+                bool complete = true;
+                for (int i = 0; i < schema.Length; i++)
+                {
+                    if (lookup.ContainsKey(schema[i])) continue;
+                    // Practice workbooks omit the gender column; only dot-probe may fill it with "".
+                    if (schema == DotProbe && i == 3) continue;
+                    complete = false;
+                    break;
+                }
+                if (!complete) continue;
+                columns = new int[schema.Length];
+                for (int i = 0; i < schema.Length; i++)
+                    columns[i] = lookup.TryGetValue(schema[i], out int column) ? column : -1;
+                return schema == DotProbe ? "dotProbe" : "visualSearch";
+            }
+            columns = null;
+            return null;
+        }
+
+        public static CsvTable ParseFile(string path, byte[] bytes, bool requireExperiment)
+        {
+            if (string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase) ||
+                (bytes.Length >= 4 && bytes[0] == 'P' && bytes[1] == 'K' && bytes[2] == 3 && bytes[3] == 4))
+            {
+                var records = XlsxTableReader.Read(bytes, requireExperiment, out var formulaErrors);
+                return FromRecords(records, requireExperiment, formulaErrors);
+            }
+            return Parse(bytes, requireExperiment);
+        }
 
         public static CsvTable Parse(byte[] bytes, bool requireExperiment)
         {
@@ -79,73 +204,85 @@ namespace ABiasMaterials
             if (text.IndexOf('\0') >= 0)
                 throw new InvalidDataException("CSV 含有无效字符。请重新保存为 UTF-8 CSV。");
 
-            var records = ReadRecords(text);
-            if (records.Count == 0)
-                throw new InvalidDataException("CSV 缺少表头。");
-            string[] headers = records[0].Cells.Select(value => value.Trim()).ToArray();
-            var rows = records.Skip(1).ToList();
-            string type = null;
-            if (headers.Length >= DotProbe.Length && headers.Take(DotProbe.Length).SequenceEqual(DotProbe))
-            {
-                type = "dotProbe";
-                ValidateExtraHeaders(headers, DotProbe.Length);
-            }
-            else if (headers.Length >= VisualSearch.Length && headers.Take(VisualSearch.Length).SequenceEqual(VisualSearch))
-            {
-                type = "visualSearch";
-                ValidateExtraHeaders(headers, VisualSearch.Length);
-            }
-            if (requireExperiment && (type == null || rows.Count == 0))
-            {
-                throw new InvalidDataException(type == null
-                    ? "表头与 ABias 点探测或视觉搜索格式不匹配。普通表格可在「CSV 文件」中导入。"
-                    : "表格只有表头。请至少填入一条试次。");
-            }
+            return FromRecords(ReadRecords(text), requireExperiment);
+        }
 
+        private static CsvTable FromRecords(List<CsvRow> records, bool requireExperiment,
+            IReadOnlyDictionary<(int Line, int Column), string> formulaErrors = null)
+        {
+            if (records.Count == 0)
+                throw new InvalidDataException("表格缺少表头。");
+            string[] headers = records[0].Cells;
+            var rows = records.Skip(1).ToList();
             foreach (var row in rows)
-            {
                 if (row.Cells.Length != headers.Length)
                     throw new InvalidDataException($"第 {row.Line} 行有 {row.Cells.Length} 列，表头有 {headers.Length} 列。");
-                if (!requireExperiment)
-                    continue;
-                if (type == "dotProbe")
+            if (!requireExperiment)
+                return new CsvTable(headers, rows, null);
+
+            string type = Identify(headers, out int[] columns);
+            if (type == null)
+                throw new InvalidDataException("表头与点探测或视觉搜索格式不匹配。普通表格可在「表格文件（XLSX / CSV）」中导入。");
+            if (rows.Count == 0)
+                throw new InvalidDataException("表格只有表头。请至少填入一条试次。");
+
+            bool dot = type == "dotProbe";
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var source = rows[i];
+                for (int j = 0; j < columns.Length; j++)
                 {
-                    string position = row.Cells[2].Trim();
-                    if (!IsLeftPosition(position) && !IsRightPosition(position))
+                    int sourceColumn = columns[j];
+                    if (sourceColumn < 0 || formulaErrors == null) continue;
+                    if (formulaErrors.TryGetValue((source.Line, sourceColumn), out string location))
                         throw new InvalidDataException(
-                            $"第 {row.Line} 行，第 3 列探测点位置“{position}”无效，须填写 左、右、Left 或 Right（忽略大小写）。");
+                            $"{location} 的公式无缓存结果且无法自动求值。请在 Excel/WPS 中重新保存一次以写入公式结果。");
                 }
-                int imageColumns = type == "dotProbe" ? 2 : 4;
-                for (int column = 0; column < imageColumns; ++column)
+                var row = new CsvRow(source.Line,
+                    columns.Select(column => column < 0 ? "" : source.Cells[column]).ToArray());
+                rows[i] = row;
+                int target = dot ? 2 : 7;
+                string position = row.Cells[target].Trim();
+                if (dot && !IsLeftPosition(position) && !IsRightPosition(position))
+                    throw new InvalidDataException($"第 {row.Line} 行，第 3 列探测点位置“{position}”无效，须填写 左、右、Left 或 Right（忽略大小写）。");
+                if (!dot && !new[] { "1", "2", "3", "4" }.Contains(position))
+                    throw new InvalidDataException($"第 {row.Line} 行，第 8 列的正确面孔位置须填写 1、2、3 或 4。");
+                row.Cells[target] = position;
+                for (int column = 0; column < (dot ? 2 : 4); column++)
                 {
                     string path = NormalizeReference(row.Cells[column]);
                     if (!IsRelativeImagePath(path))
                         throw new InvalidDataException($"第 {row.Line} 行，第 {column + 1} 列需要填写相对 PNG 或 JPEG 路径。");
+                    row.Cells[column] = path;
                     row.Images.Add(new ImageReference(path, row.Line, column + 1));
                 }
-                if (type == "visualSearch" && !new[] { "1", "2", "3", "4" }.Contains(row.Cells[7].Trim()))
-                    throw new InvalidDataException($"第 {row.Line} 行，第 8 列的正确面孔位置须填写 1、2、3 或 4。");
             }
-            return new CsvTable(headers, rows, type);
+            return new CsvTable((string[])(dot ? DotProbe : VisualSearch).Clone(), rows, type);
         }
 
-        private static void ValidateExtraHeaders(string[] headers, int baseCount)
+        public byte[] ToUtf8CsvBytes(IReadOnlyDictionary<string, string> imagePathOverrides = null)
         {
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int index = 0; index < headers.Length; ++index)
+            var output = new StringBuilder();
+            char[] special = { ',', '"', '\r', '\n' };
+            void WriteRecord(string[] cells, int imageCount)
             {
-                string header = headers[index];
-                if (index >= baseCount && string.IsNullOrWhiteSpace(header))
-                    throw new InvalidDataException($"第 {index + 1} 列扩展表头不能为空。");
-                if (index >= baseCount && ReservedExportHeaders.Contains(header))
-                    throw new InvalidDataException($"第 {index + 1} 列扩展表头“{header}”是导出保留字段，请更名。");
-                if (!seen.Add(header))
+                for (int i = 0; i < cells.Length; i++)
                 {
-                    throw new InvalidDataException(index >= baseCount
-                        ? $"第 {index + 1} 列扩展表头“{header}”与已有表头重名（忽略大小写）。"
-                        : $"第 {index + 1} 列表头“{header}”重复。");
+                    if (i > 0) output.Append(',');
+                    string value = cells[i];
+                    if (i < imageCount && imagePathOverrides != null && imagePathOverrides.TryGetValue(value, out string path))
+                        value = path;
+                    if (value.IndexOfAny(special) >= 0)
+                        output.Append('"').Append(value.Replace("\"", "\"\"")).Append('"');
+                    else
+                        output.Append(value);
                 }
+                output.Append("\r\n");
             }
+            WriteRecord(Headers, 0);
+            foreach (var row in Rows)
+                WriteRecord(row.Cells, row.Images.Count);
+            return new UTF8Encoding(false).GetBytes(output.ToString());
         }
 
         private static bool IsLeftPosition(string position)
@@ -163,7 +300,7 @@ namespace ABiasMaterials
         public static bool IsRelativeImagePath(string path)
         {
             var invalid = Path.GetInvalidFileNameChars();
-            return !Path.IsPathRooted(path) && IsImageExtension(Path.GetExtension(path)) &&
+            return !string.IsNullOrWhiteSpace(path) && !Path.IsPathRooted(path) && IsImageExtension(Path.GetExtension(path)) &&
                 path.Split('/').All(part => part.Length > 0 && !part.EndsWith(".", StringComparison.Ordinal) &&
                     !part.EndsWith(" ", StringComparison.Ordinal) && part.IndexOfAny(invalid) < 0);
         }
@@ -193,7 +330,7 @@ namespace ABiasMaterials
                 }
             }
             const string unityRoot = "TestImg/";
-            return path.StartsWith(unityRoot, StringComparison.Ordinal) ? path.Substring(unityRoot.Length) : path;
+            return path.StartsWith(unityRoot, StringComparison.OrdinalIgnoreCase) ? path.Substring(unityRoot.Length) : path;
         }
 
         private enum FieldState { Unquoted, Quoted, AfterQuote }

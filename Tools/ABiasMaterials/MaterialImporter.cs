@@ -46,7 +46,13 @@ namespace ABiasMaterials
 
         public static CsvTable PreviewCsv(string path, bool requireExperiment)
         {
-            return CsvTable.Parse(ReadLimited(path, MaxCsvSize), requireExperiment);
+            return CsvTable.ParseFile(path, ReadLimited(path, SourceTableLimit(path)), requireExperiment);
+        }
+
+        private static int SourceTableLimit(string path)
+        {
+            return string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase)
+                ? XlsxTableReader.MaxSize : MaxCsvSize;
         }
 
         public static BitmapSource PreviewImage(string path)
@@ -80,8 +86,8 @@ namespace ABiasMaterials
                 CsvTable table = null;
                 if (request.Mode != ImportMode.Images)
                 {
-                    csv = ReadLimited(request.CsvFile, MaxCsvSize);
-                    table = CsvTable.Parse(csv, isDataset);
+                    csv = ReadLimited(request.CsvFile, SourceTableLimit(request.CsvFile));
+                    table = CsvTable.ParseFile(request.CsvFile, csv, isDataset);
                     outcome.TrialCount = table.Rows.Count;
                 }
 
@@ -94,10 +100,21 @@ namespace ABiasMaterials
                 string writes = isDataset ? Path.Combine(staging, "1") : staging;
                 Directory.CreateDirectory(writes);
 
-                if (csv != null)
-                    File.WriteAllBytes(Path.Combine(writes, isDataset ? "trials.csv" : Path.GetFileName(request.CsvFile)), csv);
                 if (isDataset)
-                    CopyDatasetImages(table, request.ImageDirectory, Path.Combine(writes, "images"), outcome);
+                {
+                    var paths = CopyDatasetImages(table, request.ImageDirectory, Path.Combine(writes, "images"), outcome);
+                    if (outcome.Issues.Count == 0)
+                    {
+                        byte[] trialsCsv = table.ToUtf8CsvBytes(paths);
+                        if (trialsCsv.Length > MaxCsvSize)
+                            outcome.Issues.Add(
+                                $"生成的 trials.csv 为 {trialsCsv.Length} 字节，超过 8 MiB 上限（{MaxCsvSize} 字节）。请减少试次或缩短图片路径后重试。");
+                        else
+                            File.WriteAllBytes(Path.Combine(writes, "trials.csv"), trialsCsv);
+                    }
+                }
+                else if (request.Mode == ImportMode.Csv)
+                    File.WriteAllBytes(Path.Combine(writes, Path.GetFileName(request.CsvFile)), csv);
                 else if (request.Mode == ImportMode.Images)
                     CopyIndividualImages(request.ImageFiles, writes, outcome);
 
@@ -133,22 +150,92 @@ namespace ABiasMaterials
             return outcome;
         }
 
-        private static void CopyDatasetImages(CsvTable table, string sourceRoot, string output, ImportOutcome outcome)
+        public static bool TryResolveImageFile(string sourceRoot, string rawRelativePath,
+            out string diskFullPath, out string canonicalPackagePath)
         {
-            var visits = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            diskFullPath = null;
+            canonicalPackagePath = null;
+            if (!Directory.Exists(sourceRoot) || !CsvTable.IsRelativeImagePath(rawRelativePath))
+                return false;
+            try
+            {
+                string root = Path.GetFullPath(sourceRoot);
+                foreach (string candidate in ImageCandidates(rawRelativePath))
+                {
+                    if (!File.Exists(Path.Combine(root, candidate))) continue;
+                    string directory = root;
+                    var parts = candidate.Split('/');
+                    for (int i = 0; i < parts.Length; i++)
+                    {
+                        // Android needs the actual spelling of each path segment, including the extension.
+                        string match = Directory.EnumerateFileSystemEntries(directory, parts[i])
+                            .FirstOrDefault(entry => string.Equals(Path.GetFileName(entry), parts[i], StringComparison.OrdinalIgnoreCase));
+                        if (match == null || (File.GetAttributes(match) & FileAttributes.ReparsePoint) != 0)
+                            return false;
+                        parts[i] = Path.GetFileName(match);
+                        directory = match;
+                    }
+                    diskFullPath = directory;
+                    canonicalPackagePath = string.Join("/", parts);
+                    return true;
+                }
+            }
+            catch (Exception error) when (IsFileError(error))
+            {
+                return false;
+            }
+            return false;
+        }
+
+        private static IEnumerable<string> ImageCandidates(string path)
+        {
+            yield return path;
+            int slash = path.IndexOf('/');
+            if (slash < 0) yield break;
+            string prefix = path.Substring(0, slash);
+            bool hasRoot = string.Equals(prefix, "some_list", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(prefix, "ControlList", StringComparison.OrdinalIgnoreCase);
+            string relative = hasRoot ? path.Substring(slash + 1) : path;
+            if (hasRoot) yield return relative;
+
+            int nextSlash = relative.IndexOf('/');
+            string lead = nextSlash > 0 ? relative.Substring(0, nextSlash) : "";
+            string tail = nextSlash > 0 ? relative.Substring(nextSlash + 1) : null;
+            var alternates = new List<string>();
+            if (tail != null && (string.Equals(lead, "测量", StringComparison.Ordinal) ||
+                string.Equals(lead, "测评", StringComparison.Ordinal)))
+                alternates.Add("前后测/" + tail);
+            else if (tail != null && string.Equals(lead, "前后测", StringComparison.Ordinal))
+            {
+                alternates.Add("测量/" + tail);
+                alternates.Add("测评/" + tail);
+            }
+            foreach (string alternate in alternates)
+            {
+                if (hasRoot) yield return prefix + "/" + alternate;
+                yield return alternate;
+            }
+        }
+
+        private static Dictionary<string, string> CopyDatasetImages(CsvTable table, string sourceRoot, string output, ImportOutcome outcome)
+        {
+            var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var copied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var image in table.Rows.SelectMany(row => row.Images))
             {
-                if (visits.TryGetValue(image.Path, out string earlier))
+                if (paths.ContainsKey(image.Path)) continue;
+                if (!TryResolveImageFile(sourceRoot, image.Path, out string source, out string canonical))
                 {
-                    if (!string.Equals(image.Path, earlier, StringComparison.Ordinal))
-                        outcome.Issues.Add($"{image.Location}：图片路径的大小写与 {earlier} 不一致。");
+                    outcome.Issues.Add($"{image.Location}：找不到图片 {image.Path}，请检查图片根目录。");
+                    paths.Add(image.Path, null);
                     continue;
                 }
-                visits.Add(image.Path, image.Path);
-                string relative = image.Path.Replace('/', Path.DirectorySeparatorChar);
-                CopyCheckedImage(Path.Combine(sourceRoot, relative), Path.Combine(output, relative),
-                    $"{image.Location}：{image.Path}", outcome);
+                paths.Add(image.Path, canonical);
+                if (copied.Add(canonical))
+                    CopyCheckedImage(source, Path.Combine(output, canonical.Replace('/', Path.DirectorySeparatorChar)),
+                        $"{image.Location}：{image.Path}", outcome);
             }
+            return paths;
         }
 
         private static void CopyIndividualImages(string[] sources, string output, ImportOutcome outcome)

@@ -4,12 +4,10 @@ Windows 上双击 [ABiasMaterials.exe](Release/ABiasMaterials.exe) 即可打开�
 
 ## 导入实验材料包
 
-1. 保持导入类型为「实验材料包（CSV 与图片）」，选择点探测或视觉搜索的 UTF-8 CSV。
-2. 选择 CSV 图片引用对应的根目录。对 Unity 原版样表 `ABias/input/tt1.csv`，根目录为 `ABias/Assets/StreamingAssets/TestImg`。如果 CSV 引用 `tt1/example.png`，文件夹里应有 `tt1/example.png`。
-3. 选择表格中的一行可核对图片。确认「保存到」的路径后，点「检查并导入」。有缺图、坏图或表格错误时，按预览下方的行列和文件名修正。
-4. 成功后点「打开保存位置」，可看到 `trials.csv`、`images` 和 `dataset.json`。保存的 CSV 和图片保留原始文件内容。导入过程中会先写入临时目录，通过检查后再发布版本目录。
-
-F 盘工程内的便携版默认保存到 `PicoGame/Saved/ABiasDatasets`。可改选其他目录。选择 `ControlList/` 下的任意 CSV 时，程序会自动识别并填入 `ControlList` 图片根目录。
+1. 选择「实验材料包（表格与图片）」→「选表格…」，打开 Excel 工作簿（`.xlsx`）或 UTF-8 CSV。无需安装 Excel。XLSX 文件及解压后总大小均限 16 MiB；CSV 源文件及最终生成的 `trials.csv` 均限 8 MiB。
+2. 程序从首个表头匹配的工作表按列名提取点探测 9 列或视觉搜索 8 列，忽略大小写、列序和额外字段。例如 `left_pic`、`right_pic`、`情绪面孔类型` 可映射到左图、右图、情绪类型。公式优先取缓存结果，缺少缓存时支持单元格引用、字符串和 `&` 拼接。其他公式请先在 Excel 中重算并保存。
+3. 程序用第一张图查找图片根目录。可选中任一行核对缩略图，必要时手选 `ControlList`、`some_list` 或 Unity 的 `Assets/StreamingAssets/TestImg`。程序兼容反斜杠、目录前缀及 `测量/`（兼容旧写法 `测评/`）与 `前后测/` 的兜底互换。
+4. 确认保存位置，点「检查并导入」。检查通过后发布 `dataset.json`、`images/` 和无 BOM 的 UTF-8 `trials.csv`。表中图片路径使用正斜杠，大小写与打包文件一致。缺图或坏图会显示对应的行列和文件名。
 
 ## 配置随机/顺序出题并一键推送到 PICO（免重新打包 APK）
 
@@ -22,7 +20,7 @@ F 盘工程内的便携版默认保存到 `PicoGame/Saved/ABiasDatasets`。可�
 
 ## 导入单独的文件
 
-- 选择「CSV 文件」可导入一份普通 UTF-8 CSV，保存在材料库的 `Inbox/CSV`。
+- 选择「表格文件（XLSX / CSV）」可预览第一张非空工作表或 UTF-8 CSV 的全部列。原文件按原名保存在材料库的 `Inbox/CSV`。
 - 选择「图片文件」可多选 PNG、JPG、JPEG，保存在材料库的 `Inbox/Images`。图片长宽最高为 4096 像素。
 
 ## 导出 PICO 实验数据（USB + 局域网无线）
@@ -46,6 +44,6 @@ F 盘工程内的便携版默认保存到 `PicoGame/Saved/ABiasDatasets`。可�
 ## 本次验证
 
 - Windows 便携版可启动，从程序内完成了当前用户安装并验证开始菜单快捷方式。
-- Unity 的 `tt1.csv` 导入 1 条试次、2 张图片，`VS1.csv` 导入 3 条试次、11 张不同图片。核对了原始 CSV、图片和保存版本中的文件内容。
+- Unity 的 `tt1.csv` 导入 1 条试次、2 张图片，`VS1.csv` 导入 3 条试次、11 张不同图片。
 - 单独 CSV 导入验证了 UTF-8 BOM、带引号字段和字段内换行。单独图片导入验证了 PNG 和 JPEG，缺图和坏图测试没有发布不完整的目录。
 - 在 F 盘 `PicoGame` 的 UE 编辑器中读取了桌面程序生成的点探测材料包，并预加载了两张纹理。

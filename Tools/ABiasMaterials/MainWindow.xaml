@@ -140,17 +140,17 @@
                             </StackPanel>
                             <ComboBox x:Name="Mode" SelectionChanged="ChangeMode" Margin="0,13,0,0"
                                       MinHeight="36" AutomationProperties.Name="导入类型">
-                                <ComboBoxItem Content="实验材料包（CSV 与图片）" />
-                                <ComboBoxItem Content="CSV 文件" />
+                                <ComboBoxItem Content="实验材料包（表格与图片）" />
+                                <ComboBoxItem Content="表格文件（XLSX / CSV）" />
                                 <ComboBoxItem Content="图片文件" />
                             </ComboBox>
                             <TextBlock x:Name="ModeHint" Margin="0,7,0,0" Style="{StaticResource Hint}" />
                             <StackPanel x:Name="CsvPanel" Margin="0,11,0,0">
                                 <TextBlock Text="试次表" Style="{StaticResource Hint}" FontWeight="SemiBold" />
                                 <DockPanel Margin="0,5,0,0">
-                                    <Button DockPanel.Dock="Right" Content="选 CSV…" Click="ChooseCsv"
+                                    <Button DockPanel.Dock="Right" Content="选表格…" Click="ChooseCsv"
                                             Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
-                                    <TextBox x:Name="CsvPath" Style="{StaticResource PathField}" AutomationProperties.Name="CSV 路径" />
+                                    <TextBox x:Name="CsvPath" Style="{StaticResource PathField}" AutomationProperties.Name="表格路径" />
                                 </DockPanel>
                             </StackPanel>
                             <StackPanel x:Name="ImageRootPanel" Margin="0,11,0,0">
@@ -259,10 +259,10 @@
                                           EnableRowVirtualization="True" EnableColumnVirtualization="True"
                                           VirtualizingPanel.IsVirtualizing="True"
                                           SelectionMode="Single" IsReadOnly="True" CanUserReorderColumns="False" CanUserSortColumns="False"
-                                          AutomationProperties.Name="CSV 或图片文件预览" />
+                                          AutomationProperties.Name="表格或图片文件预览" />
                                 <StackPanel VerticalAlignment="Center" IsHitTestVisible="False" Visibility="{Binding Visibility, ElementName=EmptyTable}">
                                     <Path Style="{StaticResource EmptyIcon}" Data="M4,1 H30 Q33,1 33,4 V24 Q33,27 30,27 H4 Q1,27 1,24 V4 Q1,1 4,1 Z M1,9 H33 M1,18 H33 M12,9 V27 M22,9 V27" />
-                                    <TextBlock x:Name="EmptyTable" Style="{StaticResource EmptyHint}" Text="选择 CSV 后预览表头和试次" />
+                                    <TextBlock x:Name="EmptyTable" Style="{StaticResource EmptyHint}" Text="选择表格后预览表头和试次" />
                                 </StackPanel>
                               </Grid>
                             </local:TableGlass>

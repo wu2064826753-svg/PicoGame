@@ -37,6 +37,7 @@ namespace ABiasMaterials
         private string[] selectedImages = Array.Empty<string>();
         private string savedFolder;
         private CsvTable currentTable;
+        private bool imageRootAutoInferred;
 
         // Export workspace state
         private readonly ObservableCollection<TrialSessionItem> sessions = new ObservableCollection<TrialSessionItem>();
@@ -181,9 +182,9 @@ namespace ABiasMaterials
             PicoPlanPanel.Visibility = ImageRootPanel.Visibility;
             ImageFilesPanel.Visibility = mode == ImportMode.Images ? Visibility.Visible : Visibility.Collapsed;
             ModeHint.Text = mode == ImportMode.Dataset
-                ? "选取 Unity 格式的试次表与图片根目录，保存 UE 可读取的材料包。"
+                ? "支持 Excel .xlsx 和 UTF-8 .csv，自动按列名提取点探测 9 列或视觉搜索 8 列。"
                 : mode == ImportMode.Csv
-                    ? "将单份 UTF-8 CSV 保存到材料库的待整理区。"
+                    ? "将 Excel .xlsx 或 UTF-8 .csv 原文件保存到材料库的待整理区。"
                     : "可同时选多张图片，保存到材料库的待整理区。";
             PreviewHeading.Text = mode == ImportMode.Images ? "图片文件" : "试次表预览";
             await RefreshPreview();
@@ -193,8 +194,8 @@ namespace ABiasMaterials
         {
             var dialog = new OpenFileDialog
             {
-                Title = "选择 CSV 表格",
-                Filter = "CSV 表格 (*.csv)|*.csv",
+                Title = "选择试次表（XLSX 或 CSV）",
+                Filter = "试次表格 (*.xlsx;*.csv)|*.xlsx;*.csv|Excel 表格 (*.xlsx)|*.xlsx|CSV 表格 (*.csv)|*.csv",
                 FileName = string.IsNullOrWhiteSpace(CsvPath.Text) ? "" : Path.GetFileName(CsvPath.Text)
             };
             if (!string.IsNullOrWhiteSpace(CsvPath.Text))
@@ -203,32 +204,16 @@ namespace ABiasMaterials
                 return;
 
             CsvPath.Text = dialog.FileName;
-            string controlListRoot = FindControlListRoot(dialog.FileName);
-            if (controlListRoot != null)
-            {
-                if (string.IsNullOrWhiteSpace(ImageRootPath.Text) ||
-                    !IsPathInsideOrEqual(ImageRootPath.Text, controlListRoot))
-                    ImageRootPath.Text = controlListRoot;
-            }
-            else if (string.IsNullOrWhiteSpace(ImageRootPath.Text))
-            {
-                var parent = Directory.GetParent(dialog.FileName)?.Parent;
-                if (parent != null)
-                {
-                    string unityImages = Path.Combine(parent.FullName, "Assets", "StreamingAssets", "TestImg");
-                    if (Directory.Exists(unityImages))
-                        ImageRootPath.Text = unityImages;
-                }
-            }
             await RefreshPreview();
         }
 
         private async void ChooseImageRoot(object sender, RoutedEventArgs args)
         {
-            string selection = ChooseFolder("选择 CSV 图片引用所对应的根目录。", ImageRootPath.Text);
+            string selection = ChooseFolder("选择试次表图片引用所对应的根目录。", ImageRootPath.Text);
             if (selection != null)
             {
                 ImageRootPath.Text = selection;
+                imageRootAutoInferred = false;
                 await RefreshImages();
                 SetStatus("图片目录已选择。可以检查并导入。");
             }
@@ -283,7 +268,7 @@ namespace ABiasMaterials
             PreviewGrid.ItemsSource = null;
             PreviewGrid.Columns.Clear();
             Summary.Text = "";
-            EmptyTable.Text = mode == ImportMode.Images ? "选择图片后查看文件列表" : "选择 CSV 后预览表头和试次";
+            EmptyTable.Text = mode == ImportMode.Images ? "选择图片后查看文件列表" : "选择表格后预览表头和试次";
             EmptyTable.Visibility = Visibility.Visible;
             EmptyImages.Visibility = Visibility.Visible;
 
@@ -300,15 +285,40 @@ namespace ABiasMaterials
                 string selectedCsv = CsvPath.Text;
                 try
                 {
-                    var table = await Task.Run(() => MaterialImporter.PreviewCsv(selectedCsv, mode == ImportMode.Dataset));
+                    string existingRoot = ImageRootPath.Text;
+                    bool existingRootAutoInferred = imageRootAutoInferred;
+                    var (table, root) = await Task.Run(() =>
+                    {
+                        var preview = MaterialImporter.PreviewCsv(selectedCsv, mode == ImportMode.Dataset);
+                        string inferred = mode == ImportMode.Dataset
+                            ? InferImageRoot(selectedCsv, existingRoot, existingRootAutoInferred,
+                                preview.Rows[0].Images[0].Path)
+                            : null;
+                        return (preview, inferred);
+                    });
                     if (revision != previewRevision)
                         return;
+                    if (root != null && existingRoot == ImageRootPath.Text)
+                    {
+                        ImageRootPath.Text = root;
+                        imageRootAutoInferred = existingRootAutoInferred ||
+                            !string.Equals(root, existingRoot, StringComparison.OrdinalIgnoreCase);
+                    }
+                    else if (root == null && existingRootAutoInferred && existingRoot == ImageRootPath.Text &&
+                        !string.IsNullOrWhiteSpace(ImageRootPath.Text))
+                    {
+                        ImageRootPath.Text = "";
+                        imageRootAutoInferred = false;
+                        UpdateImportButton();
+                    }
                     currentTable = table;
                     AddColumn("行号", "Line", 52);
-                    for (int i = 0; i < table.Headers.Length; i++)
+                    int previewColumns = Math.Min(table.Headers.Length, 64);
+                    for (int i = 0; i < previewColumns; i++)
                         AddColumn(table.Headers[i], $"Cells[{i}]", table.Rows.Any() && table.Rows[0].Images.Count > i ? 178 : 104);
                     PreviewGrid.ItemsSource = table.Rows;
-                    Summary.Text = $"{table.DisplayType}　{table.Rows.Count} 行";
+                    Summary.Text = $"{table.DisplayType}　{table.Rows.Count} 行" +
+                        (table.Headers.Length > 64 ? "（仅预览前 64 列，导入保留完整文件）" : "");
                     EmptyTable.Visibility = table.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                     EmptyTable.Text = "此文件只有表头";
                 }
@@ -316,9 +326,9 @@ namespace ABiasMaterials
                 {
                     if (revision != previewRevision)
                         return;
-                    EmptyTable.Text = "请修正下方的问题或重新选择 CSV";
+                    EmptyTable.Text = "请修正下方的问题或重新选择表格";
                     ShowIssues(new[] { error.Message });
-                    SetStatus("无法预览此 CSV。", true);
+                    SetStatus("无法预览此表格。", true);
                     await RefreshImages();
                     UpdateImportButton();
                     return;
@@ -330,7 +340,7 @@ namespace ABiasMaterials
                 await RefreshImages();
             UpdateImportButton();
             SetStatus(ImportButton.IsEnabled ? "准备好后，选择「检查并导入」。" :
-                mode == ImportMode.Images ? "请选择要导入的图片。" : "请选择 CSV 和所需的图片目录。");
+                mode == ImportMode.Images ? "请选择要导入的图片。" : "请选择表格和所需的图片目录。");
         }
 
         private void AddColumn(string label, string property, DataGridLength width)
@@ -352,14 +362,15 @@ namespace ABiasMaterials
         private async Task RefreshImages()
         {
             int revision = ++imageRevision;
+            string root = CurrentMode == ImportMode.Dataset ? ImageRootPath.Text : null;
             var images = new List<(string File, string Label)>();
             if (CurrentMode == ImportMode.Dataset && currentTable != null &&
-                PreviewGrid.SelectedItem is CsvRow row && !string.IsNullOrWhiteSpace(ImageRootPath.Text))
+                PreviewGrid.SelectedItem is CsvRow row && !string.IsNullOrWhiteSpace(root))
             {
                 for (int i = 0; i < row.Images.Count; i++)
                 {
                     string name = row.Images[i].Path;
-                    images.Add((Path.Combine(ImageRootPath.Text, name), $"{currentTable.Headers[i]}  {name}"));
+                    images.Add((name, $"{currentTable.Headers[i]}  {name}"));
                 }
             }
             else if (CurrentMode == ImportMode.Images && PreviewGrid.SelectedItem is FilePreview file)
@@ -374,10 +385,13 @@ namespace ABiasMaterials
                 return;
             var tiles = await Task.Run(() => images.Select(image =>
             {
-                try { return new ImageTile(image.Label, MaterialImporter.PreviewImage(image.File), null); }
+                string path = image.File;
+                if (root != null && !MaterialImporter.TryResolveImageFile(root, image.File, out path, out _))
+                    return new ImageTile(image.Label, null, "找不到图片");
+                try { return new ImageTile(image.Label, MaterialImporter.PreviewImage(path), null); }
                 catch (Exception error) when (MaterialImporter.IsFileError(error))
                 {
-                    return new ImageTile(image.Label, null, File.Exists(image.File) ? "图片无法预览" : "找不到图片");
+                    return new ImageTile(image.Label, null, File.Exists(path) ? "图片无法预览" : "找不到图片");
                 }
             }).ToArray());
             if (revision != imageRevision)
@@ -429,7 +443,7 @@ namespace ABiasMaterials
                     datasetListFailed = !TryReloadPublishedDatasets(
                         GetImportedDatasetId(outcome.DirectoryPath), out _, out datasetListError);
                 string details = request.Mode == ImportMode.Dataset ? $"{outcome.TrialCount} 条试次，{outcome.ImageCount} 张图片" :
-                    request.Mode == ImportMode.Csv ? $"1 份 CSV，{outcome.TrialCount} 行" : $"{outcome.ImageCount} 张图片";
+                    request.Mode == ImportMode.Csv ? $"1 份表格，{outcome.TrialCount} 行" : $"{outcome.ImageCount} 张图片";
                 if (datasetListFailed)
                     SetStatus($"导入成功，但材料包列表刷新失败：{datasetListError}", true);
                 else
@@ -495,23 +509,29 @@ namespace ABiasMaterials
             return null;
         }
 
-        private static bool IsPathInsideOrEqual(string candidate, string root)
+        private static string InferImageRoot(string tablePath, string existingRoot,
+            bool existingRootAutoInferred, string firstImage)
         {
-            if (string.IsNullOrWhiteSpace(candidate) || string.IsNullOrWhiteSpace(root))
-                return false;
-            try
+            var candidates = new List<string>();
+            var folders = new List<string>();
+            var directory = new FileInfo(tablePath).Directory;
+            for (int level = 0; level <= 3 && directory != null; level++, directory = directory.Parent)
+                folders.Add(directory.FullName);
+            foreach (var folder in folders)
             {
-                string fullCandidate = Path.GetFullPath(candidate).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                if (string.Equals(fullCandidate, fullRoot, StringComparison.OrdinalIgnoreCase))
-                    return true;
-                return fullCandidate.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-                    fullCandidate.StartsWith(fullRoot + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                candidates.Add(folder);
+                candidates.Add(Path.Combine(folder, "some_list"));
+                candidates.Add(Path.Combine(folder, "ControlList"));
             }
-            catch (Exception ex) when (MaterialImporter.IsFileError(ex))
-            {
-                return false;
-            }
+            candidates.Add(FindControlListRoot(tablePath));
+            foreach (var folder in folders)
+                candidates.Add(Path.Combine(folder, "Assets", "StreamingAssets", "TestImg"));
+            if (!string.IsNullOrWhiteSpace(existingRoot) && !existingRootAutoInferred)
+                candidates.Add(existingRoot);
+
+            return candidates.Where(root => !string.IsNullOrWhiteSpace(root))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault(root => MaterialImporter.TryResolveImageFile(root, firstImage, out _, out _));
         }
 
         private static string GetImportedDatasetId(string directoryPath)
