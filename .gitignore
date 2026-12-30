@@ -43,3 +43,7 @@ local.properties
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Local-only: manually placed plugin and temporary backups (never push)
+/Plugins/PICOOpenXR/
+/Config/*.bak_*
