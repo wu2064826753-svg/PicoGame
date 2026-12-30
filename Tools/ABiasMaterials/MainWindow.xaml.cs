@@ -6,6 +6,8 @@ using System.Data;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Security.Principal;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -425,6 +427,7 @@ namespace ABiasMaterials
             OpenResult.IsEnabled = false;
             savedFolder = null;
             SetStatus("正在检查并复制所选文件…");
+            Exception permissionError = null;
             try
             {
                 var outcome = await Task.Run(() => MaterialImporter.Import(request));
@@ -432,27 +435,41 @@ namespace ABiasMaterials
                 {
                     ShowIssues(outcome.Issues);
                     SetStatus($"导入未完成，发现 {outcome.Issues.Count} 个问题。", true);
-                    return;
+                    string permissionIssue = outcome.Issues.FirstOrDefault(i =>
+                        !string.IsNullOrEmpty(i) &&
+                        (i.Contains("访问被拒绝") || i.IndexOf("denied", StringComparison.OrdinalIgnoreCase) >= 0));
+                    if (permissionIssue != null)
+                        permissionError = new UnauthorizedAccessException(permissionIssue);
                 }
-                savedFolder = outcome.DirectoryPath;
-                OpenResult.IsEnabled = true;
-                TryRememberDestination();
-                bool datasetListFailed = false;
-                string datasetListError = null;
-                if (request.Mode == ImportMode.Dataset)
-                    datasetListFailed = !TryReloadPublishedDatasets(
-                        GetImportedDatasetId(outcome.DirectoryPath), out _, out datasetListError);
-                string details = request.Mode == ImportMode.Dataset ? $"{outcome.TrialCount} 条试次，{outcome.ImageCount} 张图片" :
-                    request.Mode == ImportMode.Csv ? $"1 份表格，{outcome.TrialCount} 行" : $"{outcome.ImageCount} 张图片";
-                if (datasetListFailed)
-                    SetStatus($"导入成功，但材料包列表刷新失败：{datasetListError}", true);
                 else
-                    SetStatus($"已导入 {details}。可打开保存位置查看。", success: true);
+                {
+                    savedFolder = outcome.DirectoryPath;
+                    OpenResult.IsEnabled = true;
+                    TryRememberDestination();
+                    bool datasetListFailed = false;
+                    string datasetListError = null;
+                    if (request.Mode == ImportMode.Dataset)
+                        datasetListFailed = !TryReloadPublishedDatasets(
+                            GetImportedDatasetId(outcome.DirectoryPath), out _, out datasetListError);
+                    string details = request.Mode == ImportMode.Dataset ? $"{outcome.TrialCount} 条试次，{outcome.ImageCount} 张图片" :
+                        request.Mode == ImportMode.Csv ? $"1 份表格，{outcome.TrialCount} 行" : $"{outcome.ImageCount} 张图片";
+                    if (datasetListFailed)
+                        SetStatus($"导入成功，但材料包列表刷新失败：{datasetListError}", true);
+                    else
+                        SetStatus($"已导入 {details}。可打开保存位置查看。", success: true);
+                }
+            }
+            catch (Exception ex)
+            {
+                permissionError = ex;
+                ShowIssues(new[] { ex.Message });
+                SetStatus($"导入失败：{ex.Message}", true);
             }
             finally
             {
                 SetImportBusy(false);
             }
+            PromptForPermissionIfNeeded("导入材料文件", permissionError);
         }
 
         private void ShowIssues(IEnumerable<string> issues)
@@ -657,6 +674,7 @@ namespace ABiasMaterials
         {
             if (IsBusy) return;
             if (!TryBuildActivePlan(out var dataset, out var plan)) return;
+            Exception permissionError = null;
             try
             {
                 string root = DestinationPath.Text.Trim();
@@ -666,8 +684,10 @@ namespace ABiasMaterials
             }
             catch (Exception ex)
             {
+                permissionError = ex;
                 SetStatus($"写入本地配置失败：{ex.Message}", true);
             }
+            PromptForPermissionIfNeeded("写入本地运行配置", permissionError);
         }
 
         private async void PushDatasetToPico(object sender, RoutedEventArgs args)
@@ -689,6 +709,7 @@ namespace ABiasMaterials
 
             SetPushBusy(true);
             SetStatus($"正在通过 USB 推送材料包 {dataset.DatasetId} v{dataset.Version} 到 PICO…");
+            Exception permissionError = null;
             try
             {
                 string serial = await Task.Run(() =>
@@ -712,6 +733,7 @@ namespace ABiasMaterials
             }
             catch (Exception ex)
             {
+                permissionError = ex;
                 SetStatus($"推送材料包失败：{ex.Message}", true);
             }
             finally
@@ -719,6 +741,7 @@ namespace ABiasMaterials
                 SetPushBusy(false);
                 UpdateImportButton();
             }
+            PromptForPermissionIfNeeded("推送材料包到 PICO", permissionError);
         }
 
         private void SetPushBusy(bool busy)
@@ -1058,6 +1081,7 @@ namespace ABiasMaterials
             SetExportBusy(true);
             PullUsbButton.IsEnabled = false;
             SetStatus($"正在从 {selectedDev.DisplayText} 增量拉取实验数据…");
+            Exception permissionError = null;
             try
             {
                 string directory = RawCsvDir;
@@ -1096,6 +1120,7 @@ namespace ABiasMaterials
             }
             catch (Exception ex)
             {
+                permissionError = ex;
                 SetStatus($"USB 拉取失败：{ex.Message}", true);
             }
             finally
@@ -1103,6 +1128,7 @@ namespace ABiasMaterials
                 SetExportBusy(false);
                 PullUsbButton.IsEnabled = true;
             }
+            PromptForPermissionIfNeeded("从 PICO 拉取数据", permissionError);
         }
 
         private string RefreshWirelessAddresses()
@@ -1179,6 +1205,7 @@ namespace ABiasMaterials
             }
             string code = RequirePairCodeCheck.IsChecked == true ? PairCodeBox.Text.Trim() : "";
 
+            Exception permissionError = null;
             try
             {
                 wirelessServer.ConfigurePairing(RequirePairCodeCheck.IsChecked == true, code);
@@ -1194,11 +1221,13 @@ namespace ABiasMaterials
             }
             catch (Exception ex)
             {
+                permissionError = ex;
                 var selectedOption = WirelessIpCombo.SelectedItem as LanAddressOption;
                 WirelessEndpointBox.Text = $"写入失败  {FormatWirelessEndpointDisplay(url, selectedOption)}";
                 SetStatus($"写入无线配置失败：{ex.Message}", true);
             }
             finally { SetExportBusy(false); }
+            PromptForPermissionIfNeeded("写入无线配置到 PICO", permissionError);
         }
 
         private void UpdateReceiverButton()
@@ -1550,6 +1579,7 @@ namespace ABiasMaterials
             string batchDir = Path.Combine(ExcelOutputDir, "单场导出_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
             bool metadataSaved = PersistExportMetadata(out string persistError);
             SetStatus($"正在导出 {chosen.Count} 份单场 Excel（含有效数据、全部原始、统计汇总、数据来源说明 4 张表）…");
+            Exception permissionError = null;
             try
             {
                 SetExportBusy(true);
@@ -1568,11 +1598,13 @@ namespace ABiasMaterials
             }
             catch (Exception ex)
             {
+                permissionError = ex;
                 SetStatus(metadataSaved
                     ? $"单场导出失败：{ex.Message}"
                     : $"单场导出失败：{ex.Message}；已在当前窗口应用，但保存到仓库失败：{persistError}", true);
             }
             finally { SetExportBusy(false); }
+            PromptForPermissionIfNeeded("导出 Excel 文件", permissionError);
         }
 
         private async void ExportSelectedMergedExcel(object sender, RoutedEventArgs args)
@@ -1589,6 +1621,7 @@ namespace ABiasMaterials
             catch (Exception ex)
             {
                 SetStatus($"创建 Excel 目录失败：{ex.Message}", true);
+                PromptForPermissionIfNeeded("导出 Excel 文件", ex);
                 return;
             }
             var dialog = new SaveFileDialog
@@ -1602,6 +1635,7 @@ namespace ABiasMaterials
 
             bool metadataSaved = PersistExportMetadata(out string persistError);
             SetStatus($"正在合并 {chosen.Count} 场记录到总 Excel 表…");
+            Exception permissionError = null;
             try
             {
                 SetExportBusy(true);
@@ -1617,11 +1651,13 @@ namespace ABiasMaterials
             }
             catch (Exception ex)
             {
+                permissionError = ex;
                 SetStatus(metadataSaved
                     ? $"合并导出失败：{ex.Message}"
                     : $"合并导出失败：{ex.Message}；已在当前窗口应用，但保存到仓库失败：{persistError}", true);
             }
             finally { SetExportBusy(false); }
+            PromptForPermissionIfNeeded("导出 Excel 文件", permissionError);
         }
 
         private void OpenExportOutputDir(object sender, RoutedEventArgs args)
@@ -1687,6 +1723,96 @@ namespace ABiasMaterials
         }
 
         #endregion
+
+        private static bool IsRunningAsAdministrator()
+        {
+            try
+            {
+                using (var identity = WindowsIdentity.GetCurrent())
+                {
+                    var principal = new WindowsPrincipal(identity);
+                    return principal.IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static UnauthorizedAccessException FindPermissionException(Exception ex)
+        {
+            if (ex == null)
+                return null;
+            var visited = new HashSet<Exception>();
+            var pending = new Queue<Exception>();
+            pending.Enqueue(ex);
+            while (pending.Count > 0)
+            {
+                Exception current = pending.Dequeue();
+                if (current == null || !visited.Add(current))
+                    continue;
+                if (current is UnauthorizedAccessException unauthorized)
+                    return unauthorized;
+                if (current is AggregateException aggregate)
+                {
+                    foreach (Exception inner in aggregate.InnerExceptions)
+                    {
+                        if (inner != null)
+                            pending.Enqueue(inner);
+                    }
+                }
+                if (current.InnerException != null)
+                    pending.Enqueue(current.InnerException);
+            }
+            return null;
+        }
+
+        private void PromptForPermissionIfNeeded(string operationName, Exception ex)
+        {
+            UnauthorizedAccessException permEx = FindPermissionException(ex);
+            if (permEx == null)
+                return;
+
+            if (!IsRunningAsAdministrator())
+            {
+                var result = MessageBox.Show(this,
+                    $"{operationName}失败，系统或安全软件拦截了对目标路径的写入权限：\n\n{permEx.Message}\n\n建议解决方法：\n1. 点击「是」，以管理员身份重启本程序获取权限；\n2. 如仍被拦截，请在 Windows 安全中心（受控文件夹访问）或杀毒软件中将 ABiasMaterials.exe 加入信任，或将保存目录换到 D 盘普通文件夹。",
+                    "需要文件夹写入权限", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (result != MessageBoxResult.Yes)
+                    return;
+
+                try
+                {
+                    string exePath = Assembly.GetEntryAssembly()?.Location ?? Process.GetCurrentProcess().MainModule.FileName;
+                    if (string.IsNullOrWhiteSpace(exePath))
+                    {
+                        SetStatus("未能定位程序路径，请手动右键程序选择「以管理员身份运行」。", true);
+                        return;
+                    }
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = exePath,
+                        UseShellExecute = true,
+                        Verb = "runas"
+                    });
+                    Application.Current.Shutdown();
+                }
+                catch (Win32Exception win32) when (win32.NativeErrorCode == 1223)
+                {
+                    SetStatus("已取消管理员授权。你也可以手动右键程序选择「以管理员身份运行」。", true);
+                }
+                catch (Exception startError)
+                {
+                    SetStatus($"无法以管理员身份重启：{startError.Message}。请手动右键程序选择「以管理员身份运行」。", true);
+                }
+                return;
+            }
+
+            MessageBox.Show(this,
+                $"{operationName}失败：当前已以管理员身份运行，但写入仍被系统或安全软件拦截：\n\n{permEx.Message}\n\n请检查 Windows 安全中心「受控文件夹访问」或杀毒软件白名单，将 ABiasMaterials.exe 加入信任，或将保存目录更换到 D 盘普通文件夹后重试。",
+                "文件夹写入权限被拦截", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
 
         protected override void OnClosing(CancelEventArgs args)
         {

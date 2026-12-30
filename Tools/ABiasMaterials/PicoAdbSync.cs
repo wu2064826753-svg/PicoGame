@@ -223,20 +223,19 @@ namespace ABiasMaterials
                 throw new IOException($"创建头显实验目录失败：{mkdir.StdErr} {mkdir.StdOut}".Trim());
 
             string json = $"{{\n  \"serverUrl\": \"{EscapeJson(serverUrl)}\",\n  \"pairCode\": \"{EscapeJson(pairCode)}\",\n  \"enabled\": true\n}}\n";
-            string tempFile = Path.Combine(Path.GetTempPath(), "abias_wireless_" + Guid.NewGuid().ToString("N") + ".json");
+            string tempFile = null;
             try
             {
-                File.WriteAllText(tempFile, json, new UTF8Encoding(false));
+                byte[] bytes = new UTF8Encoding(false).GetBytes(json);
+                tempFile = WriteTempFileWithFallback(
+                    "abias_wireless_" + Guid.NewGuid().ToString("N") + ".json", bytes, null);
                 var push = RunAdb(adbPath, $"{devArg}push \"{tempFile}\" \"{RemoteExperimentDir}/wireless.json\"", 15000);
                 if (push.ExitCode != 0)
                     throw new IOException($"写入头显无线配置失败：{push.StdErr} {push.StdOut}".Trim());
             }
             finally
             {
-                if (File.Exists(tempFile))
-                {
-                    try { File.Delete(tempFile); } catch { }
-                }
+                TryDeleteTempFile(tempFile);
             }
         }
 
@@ -357,7 +356,7 @@ namespace ABiasMaterials
             string incoming = $"{remoteDataset}/.incoming_{DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture)}";
             string remotePlan = $"{RemoteDatasetsDir}/active_plan.json";
             string tempPlan = remotePlan + ".tmp";
-            string tempFile = Path.Combine(Path.GetTempPath(), "abias_active_plan_" + Guid.NewGuid().ToString("N") + ".json");
+            string tempFile = null;
 
             void Shell(string command, string failure)
             {
@@ -370,7 +369,10 @@ namespace ABiasMaterials
             bool committed = false;
             try
             {
-                File.WriteAllBytes(tempFile, SerializeActivePlan(plan));
+                string preferredTempDir = Path.GetDirectoryName(Path.GetDirectoryName(localDir));
+                tempFile = WriteTempFileWithFallback(
+                    "abias_active_plan_" + Guid.NewGuid().ToString("N") + ".json",
+                    SerializeActivePlan(plan), preferredTempDir);
                 Shell($"mkdir -p '{remoteDataset}' && mkdir '{incoming}'", "创建头显临时材料目录失败");
                 var push = RunAdb(adbPath, $"{devArg}push \"{localDir}/.\" \"{incoming}/\"", 120000);
                 if (push.ExitCode != 0)
@@ -407,8 +409,95 @@ namespace ABiasMaterials
                     Shell(cleanup, "清理头显临时文件失败");
                 }
                 catch (Exception ex) { Debug.WriteLine(ex.Message); }
-                try { File.Delete(tempFile); } catch { }
+                TryDeleteTempFile(tempFile);
             }
+        }
+
+        private static string WriteTempFileWithFallback(string fileName, byte[] bytes, string preferredDir = null)
+        {
+            var candidates = new List<string>();
+            void AddCandidate(string dir)
+            {
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(dir))
+                        return;
+                    string full = Path.GetFullPath(dir);
+                    if (!candidates.Contains(full, StringComparer.OrdinalIgnoreCase))
+                        candidates.Add(full);
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException ||
+                    ex is PathTooLongException || ex is UnauthorizedAccessException || ex is IOException)
+                {
+                    Debug.WriteLine(ex.Message);
+                }
+            }
+
+            try { AddCandidate(Path.GetTempPath()); } catch { }
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(preferredDir))
+                    AddCandidate(Path.Combine(preferredDir, ".abias_tmp"));
+            }
+            catch { }
+            try
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (!string.IsNullOrWhiteSpace(localAppData))
+                    AddCandidate(Path.Combine(localAppData, "ABiasMaterials", "temp"));
+            }
+            catch { }
+            try { AddCandidate(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".abias_tmp")); } catch { }
+
+            UnauthorizedAccessException lastUnauthorized = null;
+            IOException lastIOException = null;
+            foreach (string dir in candidates)
+            {
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    string path = Path.Combine(dir, fileName);
+                    File.WriteAllBytes(path, bytes);
+                    return path;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    lastUnauthorized = ex;
+                }
+                catch (IOException ex)
+                {
+                    lastIOException = ex;
+                }
+            }
+
+            if (lastUnauthorized != null)
+                throw lastUnauthorized;
+            if (lastIOException != null)
+                throw lastIOException;
+            throw new IOException($"无法写入临时文件：{fileName}");
+        }
+
+        private static void TryDeleteTempFile(string tempFile)
+        {
+            if (string.IsNullOrWhiteSpace(tempFile))
+                return;
+            try
+            {
+                if (File.Exists(tempFile))
+                    File.Delete(tempFile);
+            }
+            catch { }
+            try
+            {
+                string dir = Path.GetDirectoryName(tempFile);
+                if (string.IsNullOrEmpty(dir))
+                    return;
+                string dirName = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.Equals(dirName, ".abias_tmp", StringComparison.OrdinalIgnoreCase) &&
+                    Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+                    Directory.Delete(dir, false);
+            }
+            catch { }
         }
 
         private static string ValidateDotProbeDataset(LocalDatasetEntry dataset, DotProbeActivePlan plan, string root = null)
