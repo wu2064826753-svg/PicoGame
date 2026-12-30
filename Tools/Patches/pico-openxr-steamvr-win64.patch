@@ -1,0 +1,15 @@
+diff --git a/Plugins/PICOOpenXR/Source/PICOOpenXRHMD/Private/PICO_HMD.cpp b/Plugins/PICOOpenXR/Source/PICOOpenXRHMD/Private/PICO_HMD.cpp
+--- a/Plugins/PICOOpenXR/Source/PICOOpenXRHMD/Private/PICO_HMD.cpp
++++ b/Plugins/PICOOpenXR/Source/PICOOpenXRHMD/Private/PICO_HMD.cpp
+@@ -304,8 +304,11 @@
+ 	OutExtensions.Add(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+ 	OutExtensions.Add(XR_EXT_USER_PRESENCE_EXTENSION_NAME);
+ 	OutExtensions.Add(XR_EXT_INTERACTION_PROFILE_BATTERY_STATE_DISPLAY_EXTENSION_NAME);
++#if !PLATFORM_WINDOWS
++	// SteamVR can advertise these extensions but reject them when creating a Win64 instance.
+ 	OutExtensions.Add(XR_EXT_RENDER_MODEL_EXTENSION_NAME);
+ 	OutExtensions.Add(XR_EXT_INTERACTION_RENDER_MODEL_EXTENSION_NAME);
++#endif
+ 	OutExtensions.Add(XR_PICO_VIRTUAL_BOUNDARY_EXTENSION_NAME);
+ 	OutExtensions.Add(XR_PICO_EXTERNAL_CAMERA_EXTENSION_NAME);
+ 	OutExtensions.Add(XR_PICO_LAYER_SETTINGS_EXTENSION_NAME);
