@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Data;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -19,21 +21,46 @@ namespace ABiasMaterials
     {
         private bool ready;
         private bool importing;
+        private bool exportBusy;
+        private bool changingAllSelections;
+        private bool exportWorkspaceLoaded;
+        private bool exportMetadataLoadFailed;
+        private string loadedWorkspaceRoot;
+        private TrialFilterSettings activeFilter = new TrialFilterSettings();
+        private bool inExportMode;
         private int previewRevision;
         private int imageRevision;
         private string[] selectedImages = Array.Empty<string>();
         private string savedFolder;
         private CsvTable currentTable;
 
+        // Export workspace state
+        private readonly ObservableCollection<TrialSessionItem> sessions = new ObservableCollection<TrialSessionItem>();
+        private readonly ObservableCollection<SubjectRecord> roster = new ObservableCollection<SubjectRecord>();
+        private readonly WirelessReceiverServer wirelessServer = new WirelessReceiverServer();
+        private ExportWorkspaceMetadata exportMetadata = new ExportWorkspaceMetadata();
+        private string lastExportOutputDir;
+        private List<PicoDeviceInfo> detectedDevices = new List<PicoDeviceInfo>();
+
         public MainWindow()
         {
             InitializeComponent();
             DestinationPath.Text = LocalInstallation.GetLibrary();
+            ExportDirBox.Text = LocalInstallation.GetExportWorkspace();
+            PairCodeBox.Text = WirelessReceiverServer.GenerateRandomPairCode();
+            SessionsGrid.ItemsSource = sessions;
+            RosterCombo.ItemsSource = roster;
+
+            wirelessServer.FileReceived += OnWirelessFileReceived;
+            wirelessServer.LogMessage += OnWirelessLogMessage;
+
             ready = true;
             Mode.SelectedIndex = 0;
         }
 
         private ImportMode CurrentMode => (ImportMode)Math.Max(0, Mode.SelectedIndex);
+
+        #region Original Material Import Workspace
 
         private async void ChangeMode(object sender, SelectionChangedEventArgs args)
         {
@@ -281,35 +308,16 @@ namespace ABiasMaterials
             }
         }
 
-        protected override void OnClosing(CancelEventArgs args)
-        {
-            if (importing)
-            {
-                args.Cancel = true;
-                SetStatus("请等本次导入结束后再关闭。");
-            }
-            base.OnClosing(args);
-        }
-
         private void ShowIssues(IEnumerable<string> issues)
         {
             Issues.ItemsSource = issues;
             Issues.Visibility = Visibility.Visible;
         }
 
-        private void SetStatus(string message, bool error = false)
-        {
-            Status.Text = message;
-            Status.Foreground = new SolidColorBrush(error ? Color.FromRgb(139, 52, 40) : Color.FromRgb(24, 58, 64));
-        }
-
         private void TryRememberDestination()
         {
             try { LocalInstallation.RememberLibrary(DestinationPath.Text); }
-            catch (Exception error) when (MaterialImporter.IsFileError(error))
-            {
-                // The current selection still works when the user's preferences are read-only.
-            }
+            catch (Exception error) when (MaterialImporter.IsFileError(error)) { }
         }
 
         private void OpenSavedFolder(object sender, RoutedEventArgs args)
@@ -341,10 +349,869 @@ namespace ABiasMaterials
                 "修改材料", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
-        private void ShowExport(object sender, RoutedEventArgs args)
+        #endregion
+
+        #region PICO Data Export Workspace
+
+        private async void ToggleExportWorkspace(object sender, RoutedEventArgs args)
         {
-            MessageBox.Show(this, "导出已预留。后续可选择材料包的指定版本和保存位置。",
-                "导出材料", MessageBoxButton.OK, MessageBoxImage.Information);
+            if (exportBusy) return;
+            inExportMode = !inExportMode;
+            ImportWorkspaceGrid.Visibility = inExportMode ? Visibility.Collapsed : Visibility.Visible;
+            ExportWorkspaceGrid.Visibility = inExportMode ? Visibility.Visible : Visibility.Collapsed;
+            ImportFooterButtons.Visibility = inExportMode ? Visibility.Collapsed : Visibility.Visible;
+            ExportFooterButtons.Visibility = inExportMode ? Visibility.Visible : Visibility.Collapsed;
+
+            ExportModeButton.Content = inExportMode ? "返回材料导入" : "数据导出";
+            ExportModeButton.Style = (Style)FindResource(inExportMode ? "HeaderActionActive" : "HeaderAction");
+            HeaderTitle.Text = inExportMode ? "PICO 实验数据导出" : "ABias 实验材料";
+            HeaderSubtitle.Text = inExportMode
+                ? "USB 增量拉取 / 局域网无线接收 · 被试名单对齐 · 可调 RT 异常剔除 · 4 表科研 Excel 导出"
+                : "导入试次控制表与刺激图片包，或点击右上角「数据导出」收集 PICO 实验数据";
+
+            if (inExportMode)
+            {
+                if (!exportWorkspaceLoaded || exportMetadataLoadFailed) LoadExportWorkspaceFromDisk();
+                await RefreshUsbDevicesAsync();
+            }
+            else
+            {
+                SetStatus("已切回材料导入模式。");
+            }
+        }
+
+        private string RawCsvDir => Path.Combine(ExportDirBox.Text.Trim(), "RawCSV");
+        private string ExcelOutputDir => Path.Combine(ExportDirBox.Text.Trim(), "ExcelOutputs");
+
+        private void ChooseExportWorkspace(object sender, RoutedEventArgs args)
+        {
+            if (exportBusy) return;
+            string selected = ChooseFolder("选择 PICO 实验数据的保存仓库目录。", ExportDirBox.Text);
+            if (selected == null) return;
+            PersistExportMetadata();
+            try
+            {
+                if (wirelessServer.IsRunning)
+                    wirelessServer.UpdateDirectory(Path.Combine(selected, "RawCSV"));
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"切换无线保存目录失败：{ex.Message}", true);
+                return;
+            }
+            ExportDirBox.Text = selected;
+            lastExportOutputDir = null;
+            try { LocalInstallation.RememberExportWorkspace(selected); } catch { }
+            LoadExportWorkspaceFromDisk();
+        }
+
+        private void LoadExportWorkspaceFromDisk()
+        {
+            exportWorkspaceLoaded = false;
+            exportMetadataLoadFailed = false;
+            loadedWorkspaceRoot = null;
+            try
+            {
+                LoadWorkspaceContents();
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"仓库加载失败，已暂停保存元数据：{ex.Message}", true);
+            }
+        }
+
+        private void LoadWorkspaceContents()
+        {
+            string root = ExportDirBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(root)) return;
+
+            RefreshWirelessAddresses();
+            exportMetadata = SubjectRosterService.LoadMetadata(root, out exportMetadataLoadFailed);
+            roster.Clear();
+            foreach (var r in exportMetadata.Roster)
+                roster.Add(r);
+            if (roster.Count > 0) RosterCombo.SelectedIndex = 0;
+
+            foreach (var session in sessions) session.PropertyChanged -= SessionPropertyChanged;
+            sessions.Clear();
+            var filter = activeFilter;
+            int rejected = 0;
+            var metaByFile = exportMetadata.Sessions
+                .Where(m => !string.IsNullOrWhiteSpace(m.FileName))
+                .GroupBy(m => m.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
+
+            var searchDirs = new List<string>();
+            if (Directory.Exists(RawCsvDir)) searchDirs.Add(RawCsvDir);
+            if (Directory.Exists(root)) searchDirs.Add(root);
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string dir in searchDirs)
+            {
+                foreach (string csv in Directory.GetFiles(dir, "*.csv", SearchOption.TopDirectoryOnly).OrderByDescending(File.GetLastWriteTime))
+                {
+                    string name = Path.GetFileName(csv);
+                    if (!seen.Add(name)) continue;
+                    if (TryAddOrRefreshSession(csv, metaByFile.TryGetValue(name, out var m) ? m.SourceChannel : "本地", "已加载", filter, m) == null)
+                        rejected++;
+                }
+            }
+
+            loadedWorkspaceRoot = root;
+            exportWorkspaceLoaded = true;
+            UpdateExportSummary();
+            if (exportMetadataLoadFailed)
+            {
+                MessageBox.Show(this, "无法读取仓库元数据，已暂停保存名单和场次绑定。请检查文件内容或占用情况后重新加载仓库。",
+                    "元数据读取失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (rejected > 0)
+            {
+                SetStatus($"已加载 {sessions.Count} 场，跳过 {rejected} 份无效或无法读取的 CSV。", true);
+                return;
+            }
+            SetStatus(sessions.Count == 0
+                ? "当前数据仓库暂无实验记录。可通过 USB 拉取、开启无线接收或导入本地文件夹。"
+                : $"已加载 {sessions.Count} 场实验记录。可对齐被试信息后导出 Excel。");
+        }
+
+        private TrialSessionItem TryAddOrRefreshSession(string csvPath, string sourceChannel, string syncBadge,
+            TrialFilterSettings filter, SessionMetadataEntry existingMeta = null)
+        {
+            try
+            {
+                var parsed = TrialCsvReader.ReadFile(csvPath);
+                var existing = sessions.FirstOrDefault(s => string.Equals(s.FileName, parsed.FileName, StringComparison.OrdinalIgnoreCase));
+                var item = new TrialSessionItem(parsed)
+                {
+                    SourceChannel = sourceChannel,
+                    SyncBadge = syncBadge
+                };
+
+                if (existing != null)
+                {
+                    item.ApplyMetadata(existing.ToMetadata());
+                    item.SourceChannel = sourceChannel;
+                    item.SyncBadge = syncBadge;
+                    item.IsSelected = existing.IsSelected;
+                    int idx = sessions.IndexOf(existing);
+                    item.Recalculate(filter);
+                    existing.PropertyChanged -= SessionPropertyChanged;
+                    sessions[idx] = item;
+                }
+                else
+                {
+                    if (existingMeta == null && exportWorkspaceLoaded)
+                        existingMeta = exportMetadata.Sessions.LastOrDefault(m =>
+                            string.Equals(m.FileName, parsed.FileName, StringComparison.OrdinalIgnoreCase));
+                    if (existingMeta != null) item.ApplyMetadata(existingMeta);
+                    item.Recalculate(filter);
+                    sessions.Insert(0, item);
+                }
+                item.PropertyChanged += SessionPropertyChanged;
+                return item;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                ex is InvalidDataException || ex is ArgumentException)
+            {
+                var stale = sessions.FirstOrDefault(s => string.Equals(s.FullPath, csvPath, StringComparison.OrdinalIgnoreCase));
+                if (stale != null)
+                {
+                    stale.IsSelected = false;
+                    stale.SyncBadge = "刷新失败";
+                }
+                SetStatus($"无法加载 {Path.GetFileName(csvPath)}：{ex.Message}", true);
+                return null;
+            }
+        }
+
+        private void ImportLocalTrialFolder(object sender, RoutedEventArgs args)
+        {
+            string folder = ChooseFolder("选择包含 PICO 原始试次 CSV 文件的文件夹。", ExportDirBox.Text);
+            if (folder == null) return;
+
+            Directory.CreateDirectory(RawCsvDir);
+            if (!TryReadFilter(out var filter)) return;
+            int added = 0;
+            int skipped = 0;
+            foreach (string src in Directory.GetFiles(folder, "*.csv", SearchOption.AllDirectories))
+            {
+                string parentName = Path.GetFileName(Path.GetDirectoryName(src) ?? "");
+                if (parentName == "中文表头" || parentName == "中文表头CSV") continue;
+
+                string dest = Path.Combine(RawCsvDir, Path.GetFileName(src));
+                try
+                {
+                    TrialCsvReader.ReadFile(src); // Validate before copying
+                    if (!string.Equals(Path.GetFullPath(src), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
+                        File.Copy(src, dest, true);
+                    if (TryAddOrRefreshSession(dest, "本地", "已导入", filter) != null) added++;
+                    else skipped++;
+                }
+                catch
+                {
+                    skipped++;
+                }
+            }
+
+            PersistExportMetadata();
+            UpdateExportSummary();
+            SetStatus($"本地文件夹导入完成：成功加载 {added} 份实验 CSV" + (skipped > 0 ? $"（跳过 {skipped} 份非实验表）" : "") + "。");
+        }
+
+        private async void RefreshUsbDevices(object sender, RoutedEventArgs args)
+        {
+            await RefreshUsbDevicesAsync();
+        }
+
+        private async Task RefreshUsbDevicesAsync()
+        {
+            string adbPath = PicoAdbSync.LocateAdb(LocalInstallation.GetCustomAdbPath());
+            if (adbPath == null)
+            {
+                detectedDevices.Clear();
+                UsbDeviceCombo.ItemsSource = null;
+                UsbStatusHint.Text = "未找到 adb.exe。请将精简 adb 放入同目录 adb 文件夹，或点击右上「指定 adb」。";
+                PullUsbButton.IsEnabled = false;
+                PushWirelessCfgButton.IsEnabled = false;
+                return;
+            }
+
+            UsbStatusHint.Text = "正在检测 USB 连接的 PICO 头显…";
+            try
+            {
+                var devices = await Task.Run(() => PicoAdbSync.ListDevices(adbPath));
+                detectedDevices = devices;
+                UsbDeviceCombo.ItemsSource = devices.Select(d => d.DisplayText).ToList();
+                if (devices.Count > 0) UsbDeviceCombo.SelectedIndex = 0;
+
+                var readyCount = devices.Count(d => d.IsReady);
+                if (readyCount > 0)
+                {
+                    UsbStatusHint.Text = $"已就绪 {readyCount} 台设备（ADB: {Path.GetFileName(adbPath)}）。点击下方按钮增量拉取。";
+                    PullUsbButton.IsEnabled = true;
+                    PushWirelessCfgButton.IsEnabled = true;
+                }
+                else if (devices.Count > 0)
+                {
+                    UsbStatusHint.Text = "检测到设备但未授权 USB 调试。请戴上头显在弹窗中点「始终允许调试」，然后刷新。";
+                    PullUsbButton.IsEnabled = false;
+                    PushWirelessCfgButton.IsEnabled = false;
+                }
+                else
+                {
+                    UsbStatusHint.Text = $"未检测到 PICO（已找到 ADB）。请用数据线连接头显并开启 USB 调试。";
+                    PullUsbButton.IsEnabled = false;
+                    PushWirelessCfgButton.IsEnabled = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                UsbStatusHint.Text = $"检测设备失败：{ex.Message}";
+                PullUsbButton.IsEnabled = false;
+                PushWirelessCfgButton.IsEnabled = false;
+            }
+        }
+
+        private async void ChooseCustomAdb(object sender, RoutedEventArgs args)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "选择 adb.exe",
+                Filter = "ADB 可执行文件 (adb.exe)|adb.exe"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            try { LocalInstallation.RememberCustomAdbPath(dialog.FileName); }
+            catch (Exception ex)
+            {
+                SetStatus($"保存 ADB 路径失败：{ex.Message}", true);
+                return;
+            }
+            await RefreshUsbDevicesAsync();
+        }
+
+        private void SetExportBusy(bool busy)
+        {
+            exportBusy = busy;
+            ExportWorkspaceGrid.IsEnabled = !busy;
+            ExportFooterButtons.IsEnabled = !busy;
+            ExportModeButton.IsEnabled = !busy;
+        }
+
+        private async void PullFromPicoUsb(object sender, RoutedEventArgs args)
+        {
+            if (exportBusy) return;
+            string adbPath = PicoAdbSync.LocateAdb(LocalInstallation.GetCustomAdbPath());
+            if (adbPath == null)
+            {
+                SetStatus("未找到 adb.exe，请先指定 ADB 路径。", true);
+                return;
+            }
+            var selectedDev = UsbDeviceCombo.SelectedIndex >= 0 && UsbDeviceCombo.SelectedIndex < detectedDevices.Count
+                ? detectedDevices[UsbDeviceCombo.SelectedIndex]
+                : detectedDevices.FirstOrDefault(d => d.IsReady);
+            if (selectedDev == null || !selectedDev.IsReady)
+            {
+                SetStatus("没有可用的已授权 PICO 设备，请先检查 USB 连接并刷新。", true);
+                return;
+            }
+
+            SetExportBusy(true);
+            PullUsbButton.IsEnabled = false;
+            SetStatus($"正在从 {selectedDev.DisplayText} 增量拉取实验数据…");
+            try
+            {
+                string directory = RawCsvDir;
+                string serial = selectedDev.Serial;
+                var report = await Task.Run(() => PicoAdbSync.PullIncremental(adbPath, serial, directory));
+                var filter = activeFilter;
+                int rejected = 0;
+                foreach (string f in report.AddedFiles)
+                    if (TryAddOrRefreshSession(f, "USB", "新增", filter) == null) rejected++;
+                foreach (string f in report.UpdatedFiles)
+                    if (TryAddOrRefreshSession(f, "USB", "已更新", filter) == null) rejected++;
+
+                PersistExportMetadata();
+                UpdateExportSummary();
+
+                if (rejected > 0)
+                {
+                    SetStatus($"USB 已拉取 {report.AddedFiles.Count + report.UpdatedFiles.Count} 份，{rejected} 份无法解析，未纳入本次刷新。", true);
+                }
+                else if (!string.IsNullOrWhiteSpace(report.ErrorMessage))
+                {
+                    SetStatus(report.ErrorMessage, true);
+                }
+                else
+                {
+                    SetStatus($"USB 拉取完成：新增 {report.AddedFiles.Count} 份、更新 {report.UpdatedFiles.Count} 份、跳过未变更 {report.SkippedUnchanged} 份。");
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"USB 拉取失败：{ex.Message}", true);
+            }
+            finally
+            {
+                SetExportBusy(false);
+                PullUsbButton.IsEnabled = true;
+            }
+        }
+
+        private string RefreshWirelessAddresses()
+        {
+            string selected = WirelessIpCombo.SelectedItem as string;
+            var ips = WirelessReceiverServer.GetLocalLanIPv4Addresses().Where(ip => ip != "127.0.0.1").ToList();
+            WirelessIpCombo.ItemsSource = ips;
+            WirelessIpCombo.SelectedItem = ips.Contains(selected) ? selected : ips.FirstOrDefault();
+            return WirelessIpCombo.SelectedItem as string;
+        }
+
+        private async void PushWirelessConfigToPico(object sender, RoutedEventArgs args)
+        {
+            string adbPath = PicoAdbSync.LocateAdb(LocalInstallation.GetCustomAdbPath());
+            var selectedDev = UsbDeviceCombo.SelectedIndex >= 0 && UsbDeviceCombo.SelectedIndex < detectedDevices.Count
+                ? detectedDevices[UsbDeviceCombo.SelectedIndex]
+                : detectedDevices.FirstOrDefault(d => d.IsReady);
+            if (adbPath == null || selectedDev == null || !selectedDev.IsReady)
+            {
+                SetStatus("请先通过 USB 连接并授权 PICO，再写入无线配置。", true);
+                return;
+            }
+
+            if (exportBusy) return;
+            string previousIp = WirelessIpCombo.SelectedItem as string;
+            string ip = RefreshWirelessAddresses();
+            if (ip == null)
+            {
+                SetStatus("未检测到可供头显访问的局域网 IPv4 地址。", true);
+                return;
+            }
+            int port = wirelessServer.IsRunning ? wirelessServer.ListeningPort : WirelessReceiverServer.DefaultHttpPort;
+            string url = $"http://{ip}:{port}";
+            if (previousIp != ip)
+            {
+                SetStatus("局域网地址已变化，请确认下方选中的 IP 后再次写入。", true);
+                return;
+            }
+            string code = RequirePairCodeCheck.IsChecked == true ? PairCodeBox.Text.Trim() : "";
+
+            try
+            {
+                wirelessServer.ConfigurePairing(RequirePairCodeCheck.IsChecked == true, code);
+                string serial = selectedDev.Serial;
+                WirelessEndpointBox.Text = $"正在写入  {url}";
+                SetExportBusy(true);
+                await Task.Run(() => PicoAdbSync.PushWirelessConfig(adbPath, serial, url, code));
+                WirelessEndpointBox.Text = $"已写入  {url}";
+                SetStatus($"已将无线接收配置写入 PICO（{url}）。拔下数据线后，同局域网即可自动推送数据。");
+            }
+            catch (Exception ex)
+            {
+                WirelessEndpointBox.Text = $"写入失败  {url}";
+                SetStatus($"写入无线配置失败：{ex.Message}", true);
+            }
+            finally { SetExportBusy(false); }
+        }
+
+        private void ToggleWirelessReceiver(object sender, RoutedEventArgs args)
+        {
+            if (wirelessServer.IsRunning)
+            {
+                wirelessServer.Stop();
+                WirelessToggleButton.Content = "开启无线接收";
+                WirelessEndpointBox.Text = "未开启无线接收";
+                WirelessStatusHint.Text = "无线接收已停止。";
+                SetStatus("局域网无线接收已关闭。");
+                return;
+            }
+
+            string code = PairCodeBox.Text.Trim();
+            bool requireCode = RequirePairCodeCheck.IsChecked == true;
+            if (requireCode && string.IsNullOrWhiteSpace(code))
+            {
+                SetStatus("启用配对码校验时必须填写配对码。", true);
+                return;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(RawCsvDir);
+                wirelessServer.Start(RawCsvDir, requireCode, code);
+                WirelessToggleButton.Content = "停止无线接收";
+                string ip = RefreshWirelessAddresses();
+                WirelessEndpointBox.Text = ip == null ? "未检测到局域网 IPv4 地址"
+                    : $"http://{ip}:{wirelessServer.ListeningPort}";
+                WirelessStatusHint.Text = requireCode
+                    ? $"已开启接收（配对码：{code}）。头显同 Wi-Fi 下自动发现或按配置推送。"
+                    : "已开启局域网免密直连。请注意避免多人实验串台。";
+                SetStatus($"局域网无线接收已开启，监听端口 {wirelessServer.ListeningPort}。");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"无法启动无线接收：{ex.Message}", true);
+            }
+        }
+
+        private void WirelessOptionChanged(object sender, RoutedEventArgs args)
+        {
+            if (!ready) return;
+            bool required = RequirePairCodeCheck.IsChecked == true;
+            try
+            {
+                wirelessServer.ConfigurePairing(required, PairCodeBox.Text);
+                if (wirelessServer.IsRunning)
+                    WirelessStatusHint.Text = required ? "已启用配对码校验。" : "已开启局域网免密直连。";
+            }
+            catch (ArgumentException ex)
+            {
+                // Stop immediately so clearing a code cannot enable anonymous uploads.
+                if (wirelessServer.IsRunning)
+                {
+                    wirelessServer.Stop();
+                    WirelessToggleButton.Content = "开启无线接收";
+                    WirelessEndpointBox.Text = "未开启无线接收";
+                }
+                WirelessStatusHint.Text = ex.Message;
+            }
+        }
+
+        private void RegeneratePairCode(object sender, RoutedEventArgs args)
+        {
+            PairCodeBox.Text = WirelessReceiverServer.GenerateRandomPairCode();
+        }
+
+        private void OnWirelessFileReceived(object sender, WirelessReceivedEventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!exportWorkspaceLoaded || !string.Equals(Path.GetDirectoryName(e.FullPath),
+                    Path.GetFullPath(RawCsvDir), StringComparison.OrdinalIgnoreCase)) return;
+                if (TryAddOrRefreshSession(e.FullPath, "无线", e.WasUpdated ? "无线更新" : "无线新增", activeFilter) == null)
+                {
+                    SetStatus($"无线文件 {e.FileName} 无法读取或 CSV 格式无效。", true);
+                    return;
+                }
+                PersistExportMetadata();
+                UpdateExportSummary();
+                SetStatus($"无线收到 {e.FileName}（来自 {e.DeviceId}），列表已自动刷新。");
+            }));
+        }
+
+        private void OnWirelessLogMessage(object sender, string msg)
+        {
+            Dispatcher.BeginInvoke(new Action(() => WirelessStatusHint.Text = msg));
+        }
+
+        private bool TryReadFilter(out TrialFilterSettings filter)
+        {
+            filter = null;
+            double? minRt = TrialCsvReader.ParseDouble(MinRtBox.Text);
+            double? maxRt = TrialCsvReader.ParseDouble(MaxRtBox.Text);
+            if (!minRt.HasValue || !maxRt.HasValue)
+            {
+                SetStatus("RT 下限和上限必须填写有限的非负数（毫秒）。", true);
+                return false;
+            }
+            try { TrialCsvReader.ValidateThresholds(minRt.Value, maxRt.Value); }
+            catch (ArgumentException ex)
+            {
+                SetStatus(ex.Message, true);
+                return false;
+            }
+            filter = new TrialFilterSettings
+            {
+                UseRecordThresholds = UseRecordThresholdCheck.IsChecked == true,
+                CustomMinRtMs = minRt.Value,
+                CustomMaxRtMs = maxRt.Value,
+                ExcludeTimeout = ExcludeTimeoutCheck.IsChecked == true,
+                EnforceTargetLimit = EnforceTargetLimitCheck.IsChecked == true
+            };
+            return true;
+        }
+
+        private void FilterOptionChanged(object sender, RoutedEventArgs args)
+        {
+            if (!ready || !inExportMode || exportBusy) return;
+            ReapplyFilterToAllSessions();
+        }
+
+        private void FilterTextLostFocus(object sender, RoutedEventArgs args)
+        {
+            if (!ready || !inExportMode || exportBusy) return;
+            ReapplyFilterToAllSessions();
+        }
+
+        private void ApplyFilterButtonClick(object sender, RoutedEventArgs args)
+        {
+            if (ReapplyFilterToAllSessions())
+                SetStatus($"已按当前 RT 规则重算全部 {sessions.Count} 场统计：{activeFilter.DescribeRule()}。");
+        }
+
+        private bool ReapplyFilterToAllSessions()
+        {
+            if (!TryReadFilter(out var filter)) return false;
+            activeFilter = filter;
+            foreach (var s in sessions)
+                s.Recalculate(filter);
+            RefreshTrialDetailPreview();
+            UpdateExportSummary();
+            return true;
+        }
+
+        private void ImportSubjectRoster(object sender, RoutedEventArgs args)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "导入被试名单 CSV（含 UID / 学号 / 电话号码 / 组别）",
+                Filter = "CSV 表格 (*.csv)|*.csv"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                var imported = SubjectRosterService.ImportRosterCsv(dialog.FileName);
+                roster.Clear();
+                foreach (var r in imported)
+                    roster.Add(r);
+                if (roster.Count > 0) RosterCombo.SelectedIndex = 0;
+                PersistExportMetadata();
+                SetStatus($"已导入 {roster.Count} 位被试名单，可在上方下拉绑定或点「按顺序批量对齐」。");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"导入被试名单失败：{ex.Message}", true);
+            }
+        }
+
+        private void BindSelectedSubjectToSession(object sender, RoutedEventArgs args)
+        {
+            if (!(RosterCombo.SelectedItem is SubjectRecord subject))
+            {
+                SetStatus("请先导入并在下拉框中选择一位被试。", true);
+                return;
+            }
+            if (!(SessionsGrid.SelectedItem is TrialSessionItem session))
+            {
+                SetStatus("请先在下方列表单击选中一场实验记录。", true);
+                return;
+            }
+            session.ApplySubject(subject);
+            PersistExportMetadata();
+            RefreshTrialDetailPreview();
+            SetStatus($"已将「{subject.DisplayLabel}」绑定到 {session.FileName}。");
+        }
+
+        private void AutoAlignSubjectsByOrder(object sender, RoutedEventArgs args)
+        {
+            if (roster.Count == 0)
+            {
+                SetStatus("请先点击「导入被试名单 CSV…」导入被试信息。", true);
+                return;
+            }
+            var targets = sessions.Where(s => s.IsSelected).OrderBy(s => s.RecordedTime, StringComparer.Ordinal).ToList();
+            if (targets.Count == 0)
+            {
+                SetStatus("请先勾选要对齐的实验场次。", true);
+                return;
+            }
+
+            int count = Math.Min(roster.Count, targets.Count);
+            int bound = targets.Take(count).Count(t => t.HasSubjectBinding);
+            bool overwrite = false;
+            if (bound > 0)
+            {
+                var answer = MessageBox.Show(this,
+                    $"按记录时间与名单逐行对齐，前 {count} 场中已有 {bound} 场绑定。\n" +
+                    "选择“是”覆盖已有绑定，“否”保留绑定并跳过对应名单行，“取消”退出。",
+                    "确认批量对齐", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.No);
+                if (answer == MessageBoxResult.Cancel) return;
+                overwrite = answer == MessageBoxResult.Yes;
+            }
+            int aligned = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (!overwrite && targets[i].HasSubjectBinding) continue;
+                targets[i].ApplySubject(roster[i]);
+                aligned++;
+            }
+            if (aligned > 0)
+            {
+                PersistExportMetadata();
+                RefreshTrialDetailPreview();
+            }
+            SetStatus($"已对齐 {aligned} 场，保留已有绑定 {count - aligned} 场，名单未覆盖 {targets.Count - count} 场。");
+        }
+
+        private void SelectAllSessions(object sender, RoutedEventArgs args)
+        {
+            SetAllSelections(true);
+        }
+
+        private void ClearSessionSelection(object sender, RoutedEventArgs args)
+        {
+            SetAllSelections(false);
+        }
+
+        private void SetAllSelections(bool value)
+        {
+            changingAllSelections = true;
+            try
+            {
+                foreach (var session in sessions) session.IsSelected = value;
+            }
+            finally
+            {
+                changingAllSelections = false;
+                UpdateExportSummary();
+            }
+        }
+
+        private void SessionsGridSelectionChanged(object sender, SelectionChangedEventArgs args)
+        {
+            RefreshTrialDetailPreview();
+        }
+
+        private void SessionsGridCellEditEnding(object sender, DataGridCellEditEndingEventArgs args)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                PersistExportMetadata();
+                RefreshTrialDetailPreview();
+            }));
+        }
+
+        private void RefreshTrialDetailPreview()
+        {
+            TrialDetailGrid.Columns.Clear();
+            TrialDetailGrid.ItemsSource = null;
+
+            if (!(SessionsGrid.SelectedItem is TrialSessionItem session))
+            {
+                EmptyDetailHint.Visibility = Visibility.Visible;
+                TrialDetailSummary.Text = "";
+                return;
+            }
+
+            EmptyDetailHint.Visibility = Visibility.Collapsed;
+            var columns = new List<string> { "Trial", "SubjectUID", "StudentId", "Target", "RESP", "RT_ms", "ACC", "OriginalValidRT", "DesktopValidRT", "FilterReason", "AppliedMinRT_ms", "AppliedMaxRT_ms", "TargetOnsetUTC", "ResponseUTC" };
+            foreach (string raw in session.Parsed.RawHeaders)
+            {
+                string key = TrialXlsxWriter.RawColumnKey(raw);
+                if (!columns.Contains(key, StringComparer.OrdinalIgnoreCase))
+                    columns.Add(key);
+            }
+
+            var table = new DataTable();
+            for (int i = 0; i < columns.Count; i++)
+            {
+                string colKey = columns[i];
+                string safeName = $"C{i}";
+                table.Columns.Add(safeName, typeof(string));
+                TrialDetailGrid.Columns.Add(new DataGridTextColumn
+                {
+                    Header = TrialFieldCatalog.Describe(colKey).ChineseLabel,
+                    Binding = new Binding(safeName),
+                    Width = DataGridLength.Auto
+                });
+            }
+
+            foreach (var row in session.Parsed.Rows)
+            {
+                var dr = table.NewRow();
+                for (int i = 0; i < columns.Count; i++)
+                    dr[i] = TrialXlsxWriter.ResolveCellValue(session, row, columns[i]);
+                table.Rows.Add(dr);
+            }
+
+            TrialDetailGrid.ItemsSource = table.DefaultView;
+            TrialDetailSummary.Text = $"{session.ExperimentMode} · 共 {session.TotalTrials} 试次 / 有效 {session.ValidTrials} / 剔除 {session.ExcludeRateText}";
+        }
+
+        private async void ExportSelectedSingleExcels(object sender, RoutedEventArgs args)
+        {
+            if (exportBusy || !TryReadFilter(out var filter)) return;
+            var chosen = sessions.Where(s => s.IsSelected).ToList();
+            if (chosen.Count == 0)
+            {
+                SetStatus("请先勾选至少一场要导出的实验记录。", true);
+                return;
+            }
+
+            string batchDir = Path.Combine(ExcelOutputDir, "单场导出_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+            PersistExportMetadata();
+            SetStatus($"正在导出 {chosen.Count} 份单场 Excel（含有效数据、全部原始、统计汇总、数据来源说明 4 张表）…");
+            try
+            {
+                SetExportBusy(true);
+                var snapshots = chosen.Select(s => s.CreateExportSnapshot(filter)).ToList();
+                await Task.Run(() =>
+                {
+                    foreach (var s in snapshots)
+                        TrialXlsxWriter.ExportSingleSession(s, filter, batchDir);
+                });
+                lastExportOutputDir = batchDir;
+                SetStatus($"导出成功！已生成 {chosen.Count} 份独立 Excel 和中文 CSV：{batchDir}");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"单场导出失败：{ex.Message}", true);
+            }
+            finally { SetExportBusy(false); }
+        }
+
+        private async void ExportSelectedMergedExcel(object sender, RoutedEventArgs args)
+        {
+            if (exportBusy || !TryReadFilter(out var filter)) return;
+            var chosen = sessions.Where(s => s.IsSelected).ToList();
+            if (chosen.Count == 0)
+            {
+                SetStatus("请先勾选至少一场要合并的实验记录。", true);
+                return;
+            }
+
+            try { Directory.CreateDirectory(ExcelOutputDir); }
+            catch (Exception ex)
+            {
+                SetStatus($"创建 Excel 目录失败：{ex.Message}", true);
+                return;
+            }
+            var dialog = new SaveFileDialog
+            {
+                Title = "保存合并后的总 Excel 表",
+                Filter = "Excel 工作簿 (*.xlsx)|*.xlsx",
+                InitialDirectory = ExcelOutputDir,
+                FileName = $"ABias_合并实验数据_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            PersistExportMetadata();
+            SetStatus($"正在合并 {chosen.Count} 场记录到总 Excel 表…");
+            try
+            {
+                SetExportBusy(true);
+                string fileName = dialog.FileName;
+                var snapshots = chosen.Select(s => s.CreateExportSnapshot(filter)).ToList();
+                await Task.Run(() => TrialXlsxWriter.ExportMergedSessions(snapshots, filter, fileName));
+                lastExportOutputDir = Path.GetDirectoryName(fileName);
+                SetStatus($"合并导出成功：{fileName}（含有效数据、全部原始、各场次统计、数据来源说明 4 张表）。");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"合并导出失败：{ex.Message}", true);
+            }
+            finally { SetExportBusy(false); }
+        }
+
+        private void OpenExportOutputDir(object sender, RoutedEventArgs args)
+        {
+            string target = !string.IsNullOrWhiteSpace(lastExportOutputDir) && Directory.Exists(lastExportOutputDir)
+                ? lastExportOutputDir
+                : Directory.Exists(ExcelOutputDir) ? ExcelOutputDir : ExportDirBox.Text.Trim();
+            if (Directory.Exists(target))
+                Process.Start("explorer.exe", "\"" + target + "\"");
+            else
+                SetStatus("导出目录尚未创建，请先拉取或导出数据。", true);
+        }
+
+        private void SessionPropertyChanged(object sender, PropertyChangedEventArgs args)
+        {
+            if (!changingAllSelections && args.PropertyName == nameof(TrialSessionItem.IsSelected))
+                UpdateExportSummary();
+        }
+
+        private void UpdateExportSummary()
+        {
+            EmptySessionsHint.Visibility = sessions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            int selected = sessions.Count(s => s.IsSelected);
+            int totalTrials = sessions.Sum(s => s.TotalTrials);
+            ExportSessionSummary.Text = sessions.Count == 0
+                ? ""
+                : $"共 {sessions.Count} 场（已勾选 {selected} 场，累计 {totalTrials} 试次）";
+        }
+
+        private void PersistExportMetadata()
+        {
+            if (!exportWorkspaceLoaded || exportMetadataLoadFailed ||
+                !string.Equals(loadedWorkspaceRoot, ExportDirBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+                return;
+
+            try
+            {
+                exportMetadata.Roster = roster.ToList();
+                var current = sessions.Select(s => s.ToMetadata()).ToList();
+                // Keep bindings for temporarily unavailable files and CSVs rejected on load.
+                var names = new HashSet<string>(current.Select(m => m.FileName), StringComparer.OrdinalIgnoreCase);
+                current.AddRange(exportMetadata.Sessions.Where(m => !names.Contains(m.FileName)));
+                exportMetadata.Sessions = current;
+                SubjectRosterService.SaveMetadata(loadedWorkspaceRoot, exportMetadata);
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"保存仓库元数据失败：{ex.Message}", true);
+            }
+        }
+
+        #endregion
+
+        protected override void OnClosing(CancelEventArgs args)
+        {
+            if (importing || exportBusy)
+            {
+                args.Cancel = true;
+                SetStatus("请等当前导入/导出任务结束后再关闭。");
+                return;
+            }
+            PersistExportMetadata();
+            wirelessServer.Dispose();
+            base.OnClosing(args);
+        }
+
+        private void SetStatus(string message, bool error = false)
+        {
+            Status.Text = message;
+            Status.Foreground = new SolidColorBrush(error ? Color.FromRgb(139, 52, 40) : Color.FromRgb(24, 58, 64));
         }
 
         private sealed class FilePreview

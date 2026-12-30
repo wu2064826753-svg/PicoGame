@@ -14,6 +14,34 @@ class VREXPANSIONPLUGIN_API UABiasDotProbeDataset : public UWorldSubsystem
 public:
 	void ResolveTrial(int64 TrialNumber, UTexture2D*& Left, UTexture2D*& Right, int64& Target);
 
+	/** Exposed via UPROPERTY for decoupled reflection by TrialExport without cross-plugin dependency. */
+	UPROPERTY(Transient)
+	int64 LastResolvedTrialNumber = 0;
+
+	UPROPERTY(Transient)
+	int32 LastResolvedCsvLine = 0;
+
+	UPROPERTY(Transient)
+	FString LastDatasetId;
+
+	UPROPERTY(Transient)
+	int32 LastDatasetVersion = 0;
+
+	UPROPERTY(Transient)
+	FString LastLeftImagePath;
+
+	UPROPERTY(Transient)
+	FString LastRightImagePath;
+
+	UPROPERTY(Transient)
+	FString LastCongruentFlag;
+
+	UPROPERTY(Transient)
+	TArray<FString> LastExtraHeaders;
+
+	UPROPERTY(Transient)
+	TArray<FString> LastExtraValues;
+
 private:
 	void LoadSelectedDataset();
 
@@ -22,6 +50,8 @@ private:
 
 	FABiasTrialTable Table;
 	TArray<int64> Targets;
+	FString LoadedDatasetId;
+	int32 LoadedDatasetVersion = 0;
 	bool bTriedToLoad = false;
 };
 

@@ -1,10 +1,22 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/AssetUserData.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "ABiasDatasetLibrary.generated.h"
 
 class UTexture2D;
+
+/** Attached to runtime-decoded stimulus textures so export logs keep the real image path. */
+UCLASS()
+class VREXPANSIONPLUGIN_API UABiasImageSourceUserData : public UAssetUserData
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY()
+	FString SourceImagePath;
+};
 
 UENUM(BlueprintType)
 enum class EABiasExperimentType : uint8

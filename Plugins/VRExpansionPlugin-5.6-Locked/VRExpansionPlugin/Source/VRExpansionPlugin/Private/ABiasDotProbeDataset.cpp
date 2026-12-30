@@ -33,6 +33,48 @@ namespace
 			Manifest->TryGetStringField(TEXT("datasetId"), StoredId) && StoredId == DatasetId &&
 			Manifest->TryGetStringField(TEXT("experimentType"), ExperimentType) && ExperimentType == TEXT("dotProbe");
 	}
+
+	FString ResolveCongruentFlag(const FABiasTrialTable& Table, const FABiasTrialRow& Row, int64 Target)
+	{
+		for (int32 i = 0; i < Table.Headers.Num() && i < Row.Cells.Num(); ++i)
+		{
+			const FString Header = Table.Headers[i].TrimStartAndEnd();
+			const FString Cell = Row.Cells[i].TrimStartAndEnd();
+			if (Header == TEXT("情绪面孔位置"))
+			{
+				int64 EmotionSide = 0;
+				if (Cell == TEXT("1") || Cell == TEXT("左") || Cell.Equals(TEXT("Left"), ESearchCase::IgnoreCase))
+				{
+					EmotionSide = 1;
+				}
+				else if (Cell == TEXT("2") || Cell == TEXT("右") || Cell.Equals(TEXT("Right"), ESearchCase::IgnoreCase))
+				{
+					EmotionSide = 2;
+				}
+				if (EmotionSide != 0 && (Target == 1 || Target == 2))
+				{
+					return EmotionSide == Target ? TEXT("1") : TEXT("0");
+				}
+			}
+		}
+		for (int32 i = 0; i < Table.Headers.Num() && i < Row.Cells.Num(); ++i)
+		{
+			const FString Header = Table.Headers[i].TrimStartAndEnd();
+			const FString Cell = Row.Cells[i].TrimStartAndEnd();
+			if (Header == TEXT("探测点一致性") || Header == TEXT("探点一致"))
+			{
+				if (Cell == TEXT("1") || Cell == TEXT("一致") || Cell == TEXT("同侧"))
+				{
+					return TEXT("1");
+				}
+				if (Cell == TEXT("0") || Cell == TEXT("2") || Cell == TEXT("不一致") || Cell == TEXT("异侧"))
+				{
+					return TEXT("0");
+				}
+			}
+		}
+		return FString();
+	}
 }
 
 void UABiasDotProbeDataset::LoadSelectedDataset()
@@ -104,12 +146,22 @@ void UABiasDotProbeDataset::LoadSelectedDataset()
 	}
 	Targets = MoveTemp(CandidateTargets);
 	Table = MoveTemp(Candidate);
+	LoadedDatasetId = DatasetId;
+	LoadedDatasetVersion = Version;
 	UE_LOG(LogABiasDotProbe, Display, TEXT("Loaded %d dot-probe CSV rows and %d textures from %s."),
 		Table.Rows.Num(), Textures.Num(), *Directory);
 }
 
 void UABiasDotProbeDataset::ResolveTrial(int64 TrialNumber, UTexture2D*& Left, UTexture2D*& Right, int64& Target)
 {
+	LastResolvedTrialNumber = 0;
+	LastResolvedCsvLine = 0;
+	LastLeftImagePath.Reset();
+	LastRightImagePath.Reset();
+	LastCongruentFlag.Reset();
+	LastExtraHeaders.Reset();
+	LastExtraValues.Reset();
+
 	if (!bTriedToLoad)
 	{
 		LoadSelectedDataset();
@@ -130,6 +182,20 @@ void UABiasDotProbeDataset::ResolveTrial(int64 TrialNumber, UTexture2D*& Left, U
 	Left = ImportedLeft;
 	Right = ImportedRight;
 	Target = Targets[RowIndex];
+	LastResolvedTrialNumber = TrialNumber;
+	LastResolvedCsvLine = Row.CsvLine;
+	LastDatasetId = LoadedDatasetId;
+	LastDatasetVersion = LoadedDatasetVersion;
+	LastLeftImagePath = Row.ImagePaths[0];
+	LastRightImagePath = Row.ImagePaths[1];
+	LastCongruentFlag = ResolveCongruentFlag(Table, Row, Target);
+	LastExtraHeaders.Reset();
+	LastExtraValues.Reset();
+	for (int32 Col = 3; Col < Table.Headers.Num() && Col < Row.Cells.Num(); ++Col)
+	{
+		LastExtraHeaders.Add(Table.Headers[Col]);
+		LastExtraValues.Add(Row.Cells[Col]);
+	}
 	UE_LOG(LogABiasDotProbe, Display, TEXT("Trial %lld uses CSV line %d: left=%s right=%s target=%s."),
 		TrialNumber, Row.CsvLine, *Row.ImagePaths[0], *Row.ImagePaths[1], Target == 1 ? TEXT("Left") : TEXT("Right"));
 }

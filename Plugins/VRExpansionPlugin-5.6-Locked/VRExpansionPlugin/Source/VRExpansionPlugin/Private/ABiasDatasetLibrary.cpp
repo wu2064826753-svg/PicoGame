@@ -101,10 +101,17 @@ namespace
 		return true;
 	}
 
-	UTexture2D* MakeTexture(FImage& Image)
+	UTexture2D* MakeTexture(FImage& Image, const FString& SourcePath)
 	{
 		Image.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
-		return FImageUtils::CreateTexture2DFromImage(Image);
+		UTexture2D* Texture = FImageUtils::CreateTexture2DFromImage(Image);
+		if (Texture && !SourcePath.IsEmpty())
+		{
+			UABiasImageSourceUserData* UserData = NewObject<UABiasImageSourceUserData>(Texture);
+			UserData->SourceImagePath = SourcePath;
+			Texture->AddAssetUserData(UserData);
+		}
+		return Texture;
 	}
 
 	bool VisitImages(const FABiasTrialTable& Table, const FString& ImageDirectory, TArray<FABiasImportIssue>& Issues,
@@ -212,7 +219,7 @@ bool UABiasDatasetLibrary::LoadImage(const FString& ImageFile, UTexture2D*& Text
 	{
 		return false;
 	}
-	Texture = MakeTexture(Image);
+	Texture = MakeTexture(Image, ImageFile);
 	if (!Texture)
 	{
 		Error = FString::Printf(TEXT("Unable to create runtime texture: %s"), *ImageFile);
@@ -298,7 +305,7 @@ bool UABiasDatasetLibrary::PreloadImages(const FABiasTrialTable& Table, const FS
 				Error = TEXT("Trial block textures exceed the 256 MiB preload budget.");
 				return false;
 			}
-			UTexture2D* Texture = MakeTexture(Image);
+			UTexture2D* Texture = MakeTexture(Image, Path);
 			if (!Texture)
 			{
 				Error = FString::Printf(TEXT("Unable to create runtime texture: %s"), *Path);

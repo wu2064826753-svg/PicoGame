@@ -16,9 +16,19 @@ Version=1
 
 ## 取回结果
 
-1. 在已安装本版本游戏的 PICO 上进行实验。第一次进入反馈阶段时创建 CSV，此后每个试次追加一行并关闭文件。没有学号、电话或组别字段。
+### 方式一（推荐）：使用 Windows 桌面工具 `Tools/ABiasMaterials/Release/ABiasMaterials.exe`
+
+双击打开后点击右上角 **「数据导出」**（不依赖 Python 或完整 Android SDK）：
+1. **USB 增量拉取**：连接开启 USB 调试的 PICO 头显，点击「刷新」→「从 PICO 增量拉取数据（USB）」。如需拷贝给其他普通 Windows 电脑使用，先在本机运行 `Tools/ABiasMaterials/PackageRelease.bat` 生成自带精简 `adb` 的 `PortableDist/` 文件夹。
+2. **局域网无线接收**：在桌面工具开启「无线接收」（默认启用 4 位配对码校验），插一次 USB 点「通过 USB 写入无线配置到 PICO」后即可拔线；之后头显在同局域网内完成试次会自动异步推送到电脑（本地 CSV 始终先落盘，断网不丢数据）。
+3. **被试信息对齐与可调 RT 筛选**：支持导入被试名单 CSV（`被试编号/UID`、`学号`、`电话号码`、`组别`）一一绑定或双击补录；默认沿用游戏蓝图变量 `MinRT_ms` / `MaxRT_ms` / `TargetLimit_ms`，也可在桌面端随时调整区间重算有效数据。
+4. **科研 Excel 导出**：支持按规范单场独立导出（前测/训练/后测 × 练习/正式分开输出）以及多场一键合并总表，每份 `.xlsx` 自动生成 4 张表：`有效实验数据`、`全部原始数据`（保留头显原始 `ValidRT` 与桌面筛选分列）、`场次汇总统计`、`数据来源说明`。
+
+### 方式二（命令行备用）：使用 `ExportPicoTrials.bat` / `adb pull`
+
+1. 在已安装本版本游戏的 PICO 上进行实验。第一次进入反馈阶段时创建 CSV，此后每个试次追加一行并关闭文件。
 2. 实验结束后，使用数据线连接一台已开启 USB 调试的头显，允许本机调试。双击 `Tools/ExportPicoTrials.bat`。脚本使用本机 UE 5.6 自带的 Python 3 和 Android SDK 的 ADB，也支持 PATH 中的 python、adb。
-3. 打开的 `Saved/PicoExports/取回时间/` 中包含头显历次 CSV 和逐文件转换的 XLSX。每次取回都是全量备份，合并分析时请按原文件名去重，保留同名文件的完整版本。正式数据请另存到项目外，清理 Saved 或卸载应用前先备份。
+3. 打开的 `Saved/PicoExports/取回时间/` 中包含头显历次 CSV 和逐文件转换的 XLSX。正式数据请另存到项目外，清理 Saved 或卸载应用前先备份。
 
 头显路径为 `/sdcard/Android/data/com.abias.picogame/files/ExperimentData/`。只取 CSV 可以运行以下命令。
 
