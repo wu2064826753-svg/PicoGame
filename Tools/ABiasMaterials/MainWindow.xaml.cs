@@ -10,8 +10,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
@@ -19,11 +19,13 @@ namespace ABiasMaterials
 {
     public partial class MainWindow : Window
     {
+        private GlassWindowHelper glass;
         private bool ready;
         private bool importing;
         private bool pushBusy;
         private bool exportBusy;
         private bool changingAllSelections;
+        private bool layoutUpdateScheduled;
         private bool exportWorkspaceLoaded;
         private bool exportMetadataLoadFailed;
         private string loadedWorkspaceRoot;
@@ -46,6 +48,11 @@ namespace ABiasMaterials
         public MainWindow()
         {
             InitializeComponent();
+            Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+            Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+            StateChanged += (s, e) => UpdateWindowLayout();
+            DpiChanged += (s, e) => ScheduleWindowLayoutUpdate();
+            LocationChanged += (s, e) => ScheduleWindowLayoutUpdate();
             DestinationPath.Text = LocalInstallation.GetLibrary();
             ExportDirBox.Text = LocalInstallation.GetExportWorkspace();
             PairCodeBox.Text = WirelessReceiverServer.GenerateRandomPairCode();
@@ -57,7 +64,84 @@ namespace ABiasMaterials
 
             ready = true;
             Mode.SelectedIndex = 0;
-            ReloadPublishedDatasets();
+            TryReloadPublishedDatasets(null, out _, out _);
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            glass = new GlassWindowHelper(this, CanvasLayer);
+            glass.RegisterSessionNotification();
+            glass.LayoutChanged += ScheduleWindowLayoutUpdate;
+            UpdateWindowLayout();
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            if (glass != null)
+            {
+                glass.LayoutChanged -= ScheduleWindowLayoutUpdate;
+                glass.Dispose();
+                glass = null;
+            }
+            base.OnClosed(e);
+        }
+
+        private void UpdateWindowLayout()
+        {
+            if (glass == null || WindowState == WindowState.Minimized) return;
+
+            Size workArea;
+            if (!glass.TryGetWorkAreaDip(out workArea))
+                workArea = SystemParameters.WorkArea.Size;
+            double minWidth = Math.Min(960, Math.Max(640, workArea.Width - 24));
+            double minHeight = Math.Min(640, Math.Max(460, workArea.Height - 24));
+            if (MinWidth != minWidth) MinWidth = minWidth;
+            if (MinHeight != minHeight) MinHeight = minHeight;
+
+            bool maximized = WindowState == WindowState.Maximized;
+            if (!maximized)
+            {
+                if (Width > workArea.Width) Width = workArea.Width;
+                if (Height > workArea.Height) Height = workArea.Height;
+            }
+
+            Thickness targetMargin = maximized ? glass.MaximizedInsets() : new Thickness(0);
+            if (!SameThickness(WindowContent.Margin, targetMargin))
+                WindowContent.Margin = targetMargin;
+
+            Visibility maximizeVisibility = maximized ? Visibility.Collapsed : Visibility.Visible;
+            Visibility restoreVisibility = maximized ? Visibility.Visible : Visibility.Collapsed;
+            if (MaximizeIcon.Visibility != maximizeVisibility) MaximizeIcon.Visibility = maximizeVisibility;
+            if (RestoreIcon.Visibility != restoreVisibility) RestoreIcon.Visibility = restoreVisibility;
+            string maximizeTip = maximized ? "还原" : "最大化";
+            if (!Equals(MaximizeButton.ToolTip, maximizeTip)) MaximizeButton.ToolTip = maximizeTip;
+        }
+
+        private void ScheduleWindowLayoutUpdate()
+        {
+            if (layoutUpdateScheduled || glass == null || !ready) return;
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            layoutUpdateScheduled = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                layoutUpdateScheduled = false;
+                UpdateWindowLayout();
+            }));
+        }
+
+        private static bool SameThickness(Thickness a, Thickness b)
+        {
+            return a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom;
+        }
+
+        private void MinimizeWindow(object sender, RoutedEventArgs args) => SystemCommands.MinimizeWindow(this);
+        private void CloseWindow(object sender, RoutedEventArgs args) => SystemCommands.CloseWindow(this);
+
+        private void ToggleMaximize(object sender, RoutedEventArgs args)
+        {
+            if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+            else SystemCommands.MaximizeWindow(this);
         }
 
         private ImportMode CurrentMode => (ImportMode)Math.Max(0, Mode.SelectedIndex);
@@ -71,6 +155,7 @@ namespace ABiasMaterials
             var mode = CurrentMode;
             CsvPanel.Visibility = mode == ImportMode.Images ? Visibility.Collapsed : Visibility.Visible;
             ImageRootPanel.Visibility = mode == ImportMode.Dataset ? Visibility.Visible : Visibility.Collapsed;
+            PicoPlanPanel.Visibility = ImageRootPanel.Visibility;
             ImageFilesPanel.Visibility = mode == ImportMode.Images ? Visibility.Visible : Visibility.Collapsed;
             ModeHint.Text = mode == ImportMode.Dataset
                 ? "选取 Unity 格式的试次表与图片根目录，保存 UE 可读取的材料包。"
@@ -149,7 +234,8 @@ namespace ABiasMaterials
                 return;
             DestinationPath.Text = selection;
             TryRememberDestination();
-            ReloadPublishedDatasets();
+            if (!TryReloadPublishedDatasets(null, out _, out string refreshError))
+                SetStatus($"读取已发布材料包列表失败：{refreshError}", true);
             UpdateImportButton();
         }
 
@@ -289,6 +375,7 @@ namespace ABiasMaterials
         {
             var request = new ImportRequest(CurrentMode, CsvPath.Text, ImageRootPath.Text, selectedImages, DestinationPath.Text);
             importing = true;
+            UpdateBusyFeedback();
             InputPanel.IsEnabled = false;
             Issues.Visibility = Visibility.Collapsed;
             OpenResult.IsEnabled = false;
@@ -306,15 +393,22 @@ namespace ABiasMaterials
                 savedFolder = outcome.DirectoryPath;
                 OpenResult.IsEnabled = true;
                 TryRememberDestination();
+                bool datasetListFailed = false;
+                string datasetListError = null;
                 if (request.Mode == ImportMode.Dataset)
-                    ReloadPublishedDatasets(outcome.DirectoryPath);
+                    datasetListFailed = !TryReloadPublishedDatasets(
+                        GetImportedDatasetId(outcome.DirectoryPath), out _, out datasetListError);
                 string details = request.Mode == ImportMode.Dataset ? $"{outcome.TrialCount} 条试次，{outcome.ImageCount} 张图片" :
                     request.Mode == ImportMode.Csv ? $"1 份 CSV，{outcome.TrialCount} 行" : $"{outcome.ImageCount} 张图片";
-                SetStatus($"已导入 {details}。可打开保存位置查看。");
+                if (datasetListFailed)
+                    SetStatus($"导入成功，但材料包列表刷新失败：{datasetListError}", true);
+                else
+                    SetStatus($"已导入 {details}。可打开保存位置查看。", success: true);
             }
             finally
             {
                 importing = false;
+                UpdateBusyFeedback();
                 InputPanel.IsEnabled = true;
                 UpdateImportButton();
             }
@@ -345,7 +439,7 @@ namespace ABiasMaterials
             try
             {
                 string installed = LocalInstallation.Install(DestinationPath.Text);
-                SetStatus("已安装。下次可从 Windows 开始菜单打开「ABias 实验材料」。");
+                SetStatus("已安装。下次可从 Windows 开始菜单打开「ABias 实验材料」。", success: true);
                 Status.ToolTip = installed;
             }
             catch (Exception error) when (MaterialImporter.IsFileError(error))
@@ -353,12 +447,6 @@ namespace ABiasMaterials
                 ShowIssues(new[] { error.Message });
                 SetStatus("安装未完成。当前程序仍可直接使用。", true);
             }
-        }
-
-        private void ShowUpdate(object sender, RoutedEventArgs args)
-        {
-            MessageBox.Show(this, "修改已预留。后续可选择材料包和版本，替换 CSV 或其中的图片。",
-                "修改材料", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         private static string FindControlListRoot(string csvPath)
@@ -399,8 +487,25 @@ namespace ABiasMaterials
             }
         }
 
-        private int ReloadPublishedDatasets(string preferredDirectoryPath = null)
+        private static string GetImportedDatasetId(string directoryPath)
         {
+            if (string.IsNullOrWhiteSpace(directoryPath)) return null;
+            try
+            {
+                string trimmed = directoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string parent = Path.GetDirectoryName(trimmed);
+                return string.IsNullOrEmpty(parent) ? null : Path.GetFileName(parent);
+            }
+            catch (Exception ex) when (MaterialImporter.IsFileError(ex))
+            {
+                return null;
+            }
+        }
+
+        private bool TryReloadPublishedDatasets(string preferredDatasetId, out int count, out string errorMessage)
+        {
+            count = 0;
+            errorMessage = null;
             string previousId = null;
             int previousVersion = 0;
             if (PublishedDatasetsCombo.SelectedItem is LocalDatasetEntry previous)
@@ -416,29 +521,21 @@ namespace ABiasMaterials
             }
             catch (Exception ex) when (MaterialImporter.IsFileError(ex))
             {
-                list = new List<LocalDatasetEntry>();
-                SetStatus($"读取已发布材料包列表失败：{ex.Message}", true);
+                errorMessage = ex.Message;
+                return false;
             }
 
             PublishedDatasetsCombo.ItemsSource = null;
             PublishedDatasetsCombo.ItemsSource = list;
+            count = list.Count;
             if (list.Count == 0)
-                return 0;
+                return true;
 
             LocalDatasetEntry target = null;
-            if (!string.IsNullOrWhiteSpace(preferredDirectoryPath))
+            if (!string.IsNullOrWhiteSpace(preferredDatasetId))
             {
-                try
-                {
-                    string preferred = Path.GetFullPath(preferredDirectoryPath)
-                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    target = list.FirstOrDefault(item =>
-                        string.Equals(item.DirectoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                            preferred, StringComparison.OrdinalIgnoreCase));
-                }
-                catch (Exception ex) when (MaterialImporter.IsFileError(ex))
-                {
-                }
+                target = list.FirstOrDefault(item =>
+                    string.Equals(item.DatasetId, preferredDatasetId, StringComparison.OrdinalIgnoreCase));
             }
             if (target == null && !string.IsNullOrEmpty(previousId))
             {
@@ -447,13 +544,17 @@ namespace ABiasMaterials
                     item.Version == previousVersion);
             }
             PublishedDatasetsCombo.SelectedItem = target ?? list[0];
-            return list.Count;
+            return true;
         }
 
         private void RefreshPublishedDatasetsClick(object sender, RoutedEventArgs args)
         {
             if (importing || pushBusy) return;
-            int count = ReloadPublishedDatasets();
+            if (!TryReloadPublishedDatasets(null, out int count, out string errorMessage))
+            {
+                SetStatus($"读取已发布材料包列表失败：{errorMessage}", true);
+                return;
+            }
             SetStatus(count == 0
                 ? "当前「保存到」目录下暂无已发布的点探测材料包。"
                 : $"已刷新点探测材料包列表，共 {count} 套。");
@@ -514,7 +615,7 @@ namespace ABiasMaterials
                 string root = DestinationPath.Text.Trim();
                 PicoAdbSync.WriteActivePlanFile(root, dataset, plan);
                 string target = Path.Combine(root, "active_plan.json");
-                SetStatus($"已写入本地配置：{target}（材料包 {dataset.DatasetId} v{dataset.Version}，{DescribeActivePlan(plan)}）。");
+                SetStatus($"已写入本地配置：{target}（材料包 {dataset.DatasetId} v{dataset.Version}，{DescribeActivePlan(plan)}）。", success: true);
             }
             catch (Exception ex)
             {
@@ -560,7 +661,7 @@ namespace ABiasMaterials
                     PicoAdbSync.WriteActivePlanFile(localRoot, dataset, plan);
                     return device.Serial;
                 });
-                SetStatus($"推送成功：材料包 {dataset.DatasetId} v{dataset.Version} 与 active_plan.json 已写入 PICO（{serial}），本地配置已同步。");
+                SetStatus($"推送成功：材料包 {dataset.DatasetId} v{dataset.Version} 与 active_plan.json 已写入 PICO（{serial}），本地配置已同步。", success: true);
             }
             catch (Exception ex)
             {
@@ -577,7 +678,7 @@ namespace ABiasMaterials
         {
             pushBusy = busy;
             InputPanel.IsEnabled = !busy;
-            ExportModeButton.IsEnabled = !busy;
+            UpdateBusyFeedback();
         }
 
         #endregion
@@ -586,19 +687,20 @@ namespace ABiasMaterials
 
         private async void ToggleExportWorkspace(object sender, RoutedEventArgs args)
         {
-            if (exportBusy || pushBusy) return;
-            inExportMode = !inExportMode;
+            bool showExport = sender == ExportModeButton;
+            if (exportBusy || pushBusy || showExport == inExportMode) return;
+            inExportMode = showExport;
             ImportWorkspaceGrid.Visibility = inExportMode ? Visibility.Collapsed : Visibility.Visible;
             ExportWorkspaceGrid.Visibility = inExportMode ? Visibility.Visible : Visibility.Collapsed;
             ImportFooterButtons.Visibility = inExportMode ? Visibility.Collapsed : Visibility.Visible;
             ExportFooterButtons.Visibility = inExportMode ? Visibility.Visible : Visibility.Collapsed;
 
-            ExportModeButton.Content = inExportMode ? "返回材料导入" : "数据导出";
-            ExportModeButton.Style = (Style)FindResource(inExportMode ? "HeaderActionActive" : "HeaderAction");
+            ImportNavButton.SetResourceReference(StyleProperty, inExportMode ? "NavPillButton" : "NavPillButtonActive");
+            ExportModeButton.SetResourceReference(StyleProperty, inExportMode ? "NavPillButtonActive" : "NavPillButton");
             HeaderTitle.Text = inExportMode ? "PICO 实验数据导出" : "ABias 实验材料";
             HeaderSubtitle.Text = inExportMode
-                ? "USB 增量拉取 / 局域网无线接收 · 被试名单对齐 · 可调 RT 异常剔除 · 4 表科研 Excel 导出"
-                : "导入试次控制表与刺激图片包，或点击右上角「数据导出」收集 PICO 实验数据";
+                ? "接收实验数据，对齐被试并导出 Excel"
+                : "导入试次表与刺激图片，配置 PICO 出题计划";
 
             if (inExportMode)
             {
@@ -619,7 +721,7 @@ namespace ABiasMaterials
             if (exportBusy) return;
             string selected = ChooseFolder("选择 PICO 实验数据的保存仓库目录。", ExportDirBox.Text);
             if (selected == null) return;
-            PersistExportMetadata();
+            bool previousMetadataSaved = PersistExportMetadata(out string persistError);
             try
             {
                 if (wirelessServer.IsRunning)
@@ -634,6 +736,8 @@ namespace ABiasMaterials
             lastExportOutputDir = null;
             try { LocalInstallation.RememberExportWorkspace(selected); } catch { }
             LoadExportWorkspaceFromDisk();
+            if (!previousMetadataSaved)
+                SetMetadataPersistFailure(persistError);
         }
 
         private void LoadExportWorkspaceFromDisk()
@@ -786,9 +890,12 @@ namespace ABiasMaterials
                 }
             }
 
-            PersistExportMetadata();
+            bool metadataSaved = PersistExportMetadata(out string persistError);
             UpdateExportSummary();
-            SetStatus($"本地文件夹导入完成：成功加载 {added} 份实验 CSV" + (skipped > 0 ? $"（跳过 {skipped} 份非实验表）" : "") + "。");
+            if (!metadataSaved)
+                SetMetadataPersistFailure(persistError);
+            else
+                SetStatus($"本地文件夹导入完成：成功加载 {added} 份实验 CSV" + (skipped > 0 ? $"（跳过 {skipped} 份非实验表）" : "") + "。");
         }
 
         private async void RefreshUsbDevices(object sender, RoutedEventArgs args)
@@ -867,7 +974,15 @@ namespace ABiasMaterials
             exportBusy = busy;
             ExportWorkspaceGrid.IsEnabled = !busy;
             ExportFooterButtons.IsEnabled = !busy;
-            ExportModeButton.IsEnabled = !busy;
+            UpdateBusyFeedback();
+        }
+
+        private void UpdateBusyFeedback()
+        {
+            bool navigationLocked = exportBusy || pushBusy;
+            BusyProgress.Visibility = importing || navigationLocked ? Visibility.Visible : Visibility.Collapsed;
+            ImportNavButton.IsEnabled = !navigationLocked;
+            ExportModeButton.IsEnabled = !navigationLocked;
         }
 
         private async void PullFromPicoUsb(object sender, RoutedEventArgs args)
@@ -903,20 +1018,28 @@ namespace ABiasMaterials
                 foreach (string f in report.UpdatedFiles)
                     if (TryAddOrRefreshSession(f, "USB", "已更新", filter) == null) rejected++;
 
-                PersistExportMetadata();
+                bool metadataSaved = PersistExportMetadata(out string persistError);
                 UpdateExportSummary();
 
                 if (rejected > 0)
                 {
-                    SetStatus($"USB 已拉取 {report.AddedFiles.Count + report.UpdatedFiles.Count} 份，{rejected} 份无法解析，未纳入本次刷新。", true);
+                    string warning = $"USB 已拉取 {report.AddedFiles.Count + report.UpdatedFiles.Count} 份，{rejected} 份无法解析，未纳入本次刷新。";
+                    if (!metadataSaved) warning += $" 已在当前窗口应用，但保存到仓库失败：{persistError}";
+                    SetStatus(warning, true);
                 }
                 else if (!string.IsNullOrWhiteSpace(report.ErrorMessage))
                 {
-                    SetStatus(report.ErrorMessage, true);
+                    SetStatus(metadataSaved
+                        ? report.ErrorMessage
+                        : $"{report.ErrorMessage} 已在当前窗口应用，但保存到仓库失败：{persistError}", true);
+                }
+                else if (!metadataSaved)
+                {
+                    SetMetadataPersistFailure(persistError);
                 }
                 else
                 {
-                    SetStatus($"USB 拉取完成：新增 {report.AddedFiles.Count} 份、更新 {report.UpdatedFiles.Count} 份、跳过未变更 {report.SkippedUnchanged} 份。");
+                    SetStatus($"USB 拉取完成：新增 {report.AddedFiles.Count} 份、更新 {report.UpdatedFiles.Count} 份、跳过未变更 {report.SkippedUnchanged} 份。", success: true);
                 }
             }
             catch (Exception ex)
@@ -1011,10 +1134,11 @@ namespace ABiasMaterials
                 var selectedOption = WirelessIpCombo.SelectedItem as LanAddressOption;
                 string displayUrl = FormatWirelessEndpointDisplay(url, selectedOption);
                 WirelessEndpointBox.Text = $"正在写入  {displayUrl}";
+                SetStatus("正在通过 USB 写入无线接收配置…");
                 SetExportBusy(true);
                 await Task.Run(() => PicoAdbSync.PushWirelessConfig(adbPath, serial, url, code));
                 WirelessEndpointBox.Text = $"已写入  {displayUrl}";
-                SetStatus($"已将无线接收配置写入 PICO（{url}）。拔下数据线后，同局域网即可自动推送数据。");
+                SetStatus($"已将无线接收配置写入 PICO（{url}）。拔下数据线后，同局域网即可自动推送数据。", success: true);
             }
             catch (Exception ex)
             {
@@ -1025,12 +1149,19 @@ namespace ABiasMaterials
             finally { SetExportBusy(false); }
         }
 
+        private void UpdateReceiverButton()
+        {
+            bool running = wirelessServer.IsRunning;
+            WirelessToggleButton.Content = running ? "停止无线接收" : "开启无线接收";
+            WirelessToggleButton.Tag = running ? "Running" : null;
+        }
+
         private void ToggleWirelessReceiver(object sender, RoutedEventArgs args)
         {
             if (wirelessServer.IsRunning)
             {
                 wirelessServer.Stop();
-                WirelessToggleButton.Content = "开启无线接收";
+                UpdateReceiverButton();
                 WirelessEndpointBox.Text = "未开启无线接收";
                 WirelessStatusHint.Text = "无线接收已停止。";
                 SetStatus("局域网无线接收已关闭。");
@@ -1049,7 +1180,7 @@ namespace ABiasMaterials
             {
                 Directory.CreateDirectory(RawCsvDir);
                 wirelessServer.Start(RawCsvDir, requireCode, code);
-                WirelessToggleButton.Content = "停止无线接收";
+                UpdateReceiverButton();
                 string ip = RefreshWirelessAddresses();
                 var option = WirelessIpCombo.SelectedItem as LanAddressOption;
                 WirelessEndpointBox.Text = ip == null ? "未检测到局域网 IPv4 地址"
@@ -1057,7 +1188,7 @@ namespace ABiasMaterials
                 WirelessStatusHint.Text = requireCode
                     ? $"已开启接收（配对码：{code}）。头显同 Wi-Fi 下自动发现或按配置推送。"
                     : "已开启局域网免密直连。请注意避免多人实验串台。";
-                SetStatus($"局域网无线接收已开启，监听端口 {wirelessServer.ListeningPort}。");
+                SetStatus($"局域网无线接收已开启，监听端口 {wirelessServer.ListeningPort}。", success: true);
             }
             catch (Exception ex)
             {
@@ -1081,7 +1212,7 @@ namespace ABiasMaterials
                 if (wirelessServer.IsRunning)
                 {
                     wirelessServer.Stop();
-                    WirelessToggleButton.Content = "开启无线接收";
+                    UpdateReceiverButton();
                     WirelessEndpointBox.Text = "未开启无线接收";
                 }
                 WirelessStatusHint.Text = ex.Message;
@@ -1104,9 +1235,12 @@ namespace ABiasMaterials
                     SetStatus($"无线文件 {e.FileName} 无法读取或 CSV 格式无效。", true);
                     return;
                 }
-                PersistExportMetadata();
+                bool metadataSaved = PersistExportMetadata(out string persistError);
                 UpdateExportSummary();
-                SetStatus($"无线收到 {e.FileName}（来自 {e.DeviceId}），列表已自动刷新。");
+                if (!metadataSaved)
+                    SetMetadataPersistFailure(persistError);
+                else
+                    SetStatus($"无线收到 {e.FileName}（来自 {e.DeviceId}），列表已自动刷新。", success: true);
             }));
         }
 
@@ -1157,7 +1291,7 @@ namespace ABiasMaterials
         private void ApplyFilterButtonClick(object sender, RoutedEventArgs args)
         {
             if (ReapplyFilterToAllSessions())
-                SetStatus($"已按当前 RT 规则重算全部 {sessions.Count} 场统计：{activeFilter.DescribeRule()}。");
+                SetStatus($"已按当前 RT 规则重算全部 {sessions.Count} 场统计：{activeFilter.DescribeRule()}。", success: true);
         }
 
         private bool ReapplyFilterToAllSessions()
@@ -1187,8 +1321,10 @@ namespace ABiasMaterials
                 foreach (var r in imported)
                     roster.Add(r);
                 if (roster.Count > 0) RosterCombo.SelectedIndex = 0;
-                PersistExportMetadata();
-                SetStatus($"已导入 {roster.Count} 位被试名单，可在上方下拉绑定或点「按顺序批量对齐」。");
+                if (!PersistExportMetadata(out string persistError))
+                    SetMetadataPersistFailure(persistError);
+                else
+                    SetStatus($"已导入 {roster.Count} 位被试名单，可在上方下拉绑定或点「按顺序批量对齐」。", success: true);
             }
             catch (Exception ex)
             {
@@ -1209,9 +1345,12 @@ namespace ABiasMaterials
                 return;
             }
             session.ApplySubject(subject);
-            PersistExportMetadata();
+            bool metadataSaved = PersistExportMetadata(out string persistError);
             RefreshTrialDetailPreview();
-            SetStatus($"已将「{subject.DisplayLabel}」绑定到 {session.FileName}。");
+            if (!metadataSaved)
+                SetMetadataPersistFailure(persistError);
+            else
+                SetStatus($"已将「{subject.DisplayLabel}」绑定到 {session.FileName}。", success: true);
         }
 
         private void AutoAlignSubjectsByOrder(object sender, RoutedEventArgs args)
@@ -1247,12 +1386,17 @@ namespace ABiasMaterials
                 targets[i].ApplySubject(roster[i]);
                 aligned++;
             }
+            bool metadataSaved = true;
+            string persistError = null;
             if (aligned > 0)
             {
-                PersistExportMetadata();
+                metadataSaved = PersistExportMetadata(out persistError);
                 RefreshTrialDetailPreview();
             }
-            SetStatus($"已对齐 {aligned} 场，保留已有绑定 {count - aligned} 场，名单未覆盖 {targets.Count - count} 场。");
+            if (!metadataSaved)
+                SetMetadataPersistFailure(persistError);
+            else
+                SetStatus($"已对齐 {aligned} 场，保留已有绑定 {count - aligned} 场，名单未覆盖 {targets.Count - count} 场。", success: true);
         }
 
         private void SelectAllSessions(object sender, RoutedEventArgs args)
@@ -1288,7 +1432,8 @@ namespace ABiasMaterials
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                PersistExportMetadata();
+                if (!PersistExportMetadata(out string persistError))
+                    SetMetadataPersistFailure(persistError);
                 RefreshTrialDetailPreview();
             }));
         }
@@ -1351,7 +1496,7 @@ namespace ABiasMaterials
             }
 
             string batchDir = Path.Combine(ExcelOutputDir, "单场导出_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
-            PersistExportMetadata();
+            bool metadataSaved = PersistExportMetadata(out string persistError);
             SetStatus($"正在导出 {chosen.Count} 份单场 Excel（含有效数据、全部原始、统计汇总、数据来源说明 4 张表）…");
             try
             {
@@ -1363,11 +1508,17 @@ namespace ABiasMaterials
                         TrialXlsxWriter.ExportSingleSession(s, filter, batchDir);
                 });
                 lastExportOutputDir = batchDir;
-                SetStatus($"导出成功！已生成 {chosen.Count} 份独立 Excel 和中文 CSV：{batchDir}");
+                string successMessage = $"导出成功！已生成 {chosen.Count} 份独立 Excel 和中文 CSV：{batchDir}";
+                if (metadataSaved)
+                    SetStatus(successMessage, success: true);
+                else
+                    SetStatus($"{successMessage}；已在当前窗口应用，但保存到仓库失败：{persistError}", true);
             }
             catch (Exception ex)
             {
-                SetStatus($"单场导出失败：{ex.Message}", true);
+                SetStatus(metadataSaved
+                    ? $"单场导出失败：{ex.Message}"
+                    : $"单场导出失败：{ex.Message}；已在当前窗口应用，但保存到仓库失败：{persistError}", true);
             }
             finally { SetExportBusy(false); }
         }
@@ -1397,7 +1548,7 @@ namespace ABiasMaterials
             };
             if (dialog.ShowDialog(this) != true) return;
 
-            PersistExportMetadata();
+            bool metadataSaved = PersistExportMetadata(out string persistError);
             SetStatus($"正在合并 {chosen.Count} 场记录到总 Excel 表…");
             try
             {
@@ -1406,11 +1557,17 @@ namespace ABiasMaterials
                 var snapshots = chosen.Select(s => s.CreateExportSnapshot(filter)).ToList();
                 await Task.Run(() => TrialXlsxWriter.ExportMergedSessions(snapshots, filter, fileName));
                 lastExportOutputDir = Path.GetDirectoryName(fileName);
-                SetStatus($"合并导出成功：{fileName}（含有效数据、全部原始、各场次统计、数据来源说明 4 张表）。");
+                string successMessage = $"合并导出成功：{fileName}（含有效数据、全部原始、各场次统计、数据来源说明 4 张表）。";
+                if (metadataSaved)
+                    SetStatus(successMessage, success: true);
+                else
+                    SetStatus($"{successMessage}；已在当前窗口应用，但保存到仓库失败：{persistError}", true);
             }
             catch (Exception ex)
             {
-                SetStatus($"合并导出失败：{ex.Message}", true);
+                SetStatus(metadataSaved
+                    ? $"合并导出失败：{ex.Message}"
+                    : $"合并导出失败：{ex.Message}；已在当前窗口应用，但保存到仓库失败：{persistError}", true);
             }
             finally { SetExportBusy(false); }
         }
@@ -1442,11 +1599,12 @@ namespace ABiasMaterials
                 : $"共 {sessions.Count} 场（已勾选 {selected} 场，累计 {totalTrials} 试次）";
         }
 
-        private void PersistExportMetadata()
+        private bool PersistExportMetadata(out string errorMessage)
         {
+            errorMessage = null;
             if (!exportWorkspaceLoaded || exportMetadataLoadFailed ||
                 !string.Equals(loadedWorkspaceRoot, ExportDirBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
-                return;
+                return true;
 
             try
             {
@@ -1457,11 +1615,18 @@ namespace ABiasMaterials
                 current.AddRange(exportMetadata.Sessions.Where(m => !names.Contains(m.FileName)));
                 exportMetadata.Sessions = current;
                 SubjectRosterService.SaveMetadata(loadedWorkspaceRoot, exportMetadata);
+                return true;
             }
             catch (Exception ex)
             {
-                SetStatus($"保存仓库元数据失败：{ex.Message}", true);
+                errorMessage = ex.Message;
+                return false;
             }
+        }
+
+        private void SetMetadataPersistFailure(string errorMessage)
+        {
+            SetStatus($"已在当前窗口应用，但保存到仓库失败：{errorMessage}", true);
         }
 
         #endregion
@@ -1474,15 +1639,19 @@ namespace ABiasMaterials
                 SetStatus("请等当前导入/导出/推送任务结束后再关闭。");
                 return;
             }
-            PersistExportMetadata();
+            if (!PersistExportMetadata(out string persistError))
+                SetStatus($"关闭前保存仓库元数据失败：{persistError}", true);
             wirelessServer.Dispose();
             base.OnClosing(args);
         }
 
-        private void SetStatus(string message, bool error = false)
+        private void SetStatus(string text, bool error = false, bool success = false)
         {
-            Status.Text = message;
-            Status.Foreground = new SolidColorBrush(error ? Color.FromRgb(139, 52, 40) : Color.FromRgb(24, 58, 64));
+            Status.Text = text;
+            Status.ToolTip = text;
+            Status.SetResourceReference(TextBlock.ForegroundProperty, error ? "ErrorBrush" : success ? "SuccessBrush" : "InkBrush");
+            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, error ? "ErrorBrush" : success ? "SuccessBrush" : "AmberBrush");
+            StatusHalo.SetResourceReference(Border.BackgroundProperty, error ? "ErrorGlassBrush" : success ? "SuccessGlassBrush" : "AmberGlassBrush");
         }
 
         private sealed class FilePreview

@@ -1,518 +1,480 @@
 <Window x:Class="ABiasMaterials.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ABias 实验材料与数据管理" Width="1220" Height="790" MinWidth="960" MinHeight="680"
+        Title="ABias 实验材料与数据管理" Width="1220" Height="810" MinWidth="960" MinHeight="640"
         WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI" FontSize="13"
-        Background="#F1F6F4" Foreground="#183A40" UseLayoutRounding="True">
-    <Window.Resources>
-        <SolidColorBrush x:Key="Ink" Color="#183A40" />
-        <SolidColorBrush x:Key="SecondaryInk" Color="#526A70" />
-        <SolidColorBrush x:Key="Accent" Color="#176654" />
-        <SolidColorBrush x:Key="Line" Color="#D5E4DF" />
-        <Style TargetType="Button">
-            <Setter Property="Foreground" Value="{StaticResource Ink}" />
-            <Setter Property="Background" Value="White" />
-            <Setter Property="BorderBrush" Value="{StaticResource Line}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="12,7" />
-            <Setter Property="MinHeight" Value="34" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Surface" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="4" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              RecognizesAccessKey="True" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="BorderBrush" Value="#52A58D" />
-                                <Setter TargetName="Surface" Property="Opacity" Value="0.88" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Surface" Property="BorderBrush" Value="#52A58D" />
-                                <Setter TargetName="Surface" Property="BorderThickness" Value="2" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Surface" Property="Opacity" Value="0.74" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Surface" Property="Opacity" Value="0.46" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="HeaderAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Foreground" Value="#EBF6F2" />
-            <Setter Property="Background" Value="#234A50" />
-            <Setter Property="BorderBrush" Value="#466A6E" />
-            <Setter Property="Margin" Value="8,0,0,0" />
-        </Style>
-        <Style x:Key="HeaderActionActive" TargetType="Button" BasedOn="{StaticResource HeaderAction}">
-            <Setter Property="Background" Value="#176654" />
-            <Setter Property="BorderBrush" Value="#52A58D" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-        </Style>
-        <Style x:Key="PathField" TargetType="TextBox">
-            <Setter Property="IsReadOnly" Value="True" />
-            <Setter Property="Foreground" Value="{StaticResource Ink}" />
-            <Setter Property="Background" Value="#F4F8F6" />
-            <Setter Property="BorderBrush" Value="{StaticResource Line}" />
-            <Setter Property="Padding" Value="9,6" />
-            <Setter Property="MinHeight" Value="32" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="HorizontalScrollBarVisibility" Value="Hidden" />
-        </Style>
-        <Style x:Key="EditField" TargetType="TextBox" BasedOn="{StaticResource PathField}">
-            <Setter Property="IsReadOnly" Value="False" />
-            <Setter Property="Background" Value="White" />
-        </Style>
-        <Style TargetType="DataGridColumnHeader">
-            <Setter Property="Padding" Value="8,7" />
-            <Setter Property="Background" Value="#E8F2EE" />
-            <Setter Property="Foreground" Value="{StaticResource Ink}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="BorderThickness" Value="0,0,1,1" />
-            <Setter Property="BorderBrush" Value="{StaticResource Line}" />
-        </Style>
-        <Style TargetType="DataGridCell">
-            <Setter Property="Padding" Value="6,3" />
-            <Setter Property="BorderThickness" Value="0" />
-        </Style>
-    </Window.Resources>
+        Background="Transparent" Foreground="{DynamicResource InkBrush}" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display" ResizeMode="CanResize">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="64" ResizeBorderThickness="6" GlassFrameThickness="-1"
+                      CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
 
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="80" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="62" />
-        </Grid.RowDefinitions>
+        <Grid x:Name="CanvasLayer" Background="{DynamicResource FallbackCanvasBrush}">
+            <Rectangle Fill="{StaticResource SunBrush}" />
+            <Rectangle Fill="{StaticResource ApricotBrush}" />
+            <Rectangle Fill="{StaticResource SkylightBrush}" />
+        </Grid>
+        <Grid x:Name="WindowContent">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="64" />
+                <RowDefinition />
+                <RowDefinition Height="58" />
+            </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <Border Background="#163940" Padding="24,0">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource HeaderAction}" Content="修改" Click="ShowUpdate"
-                            ToolTip="为后续版本保留的修改入口" />
-                    <Button x:Name="ExportModeButton" Style="{StaticResource HeaderAction}" Content="数据导出" Click="ToggleExportWorkspace"
-                            ToolTip="切换到 PICO 实验数据收集、被试对齐与 Excel 导出工作台" />
-                    <Button Style="{StaticResource HeaderAction}" Content="安装到电脑" Click="InstallToComputer" />
-                </StackPanel>
-                <StackPanel Orientation="Vertical" VerticalAlignment="Center">
-                    <TextBlock x:Name="HeaderTitle" Text="ABias 实验材料" Foreground="White" FontSize="25" FontWeight="SemiBold" />
-                    <TextBlock x:Name="HeaderSubtitle" Text="导入试次控制表与刺激图片包，或点击右上角「数据导出」收集 PICO 实验数据"
-                               Foreground="#B4D2CC" FontSize="12" Margin="0,2,0,0" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
+            <Border Style="{StaticResource GlassBand}" Padding="20,0,12,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition />
+                    </Grid.ColumnDefinitions>
+                    <DockPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                        <Border Width="38" Height="38" CornerRadius="12" Background="{StaticResource AmberGlassBrush}"
+                                BorderBrush="{StaticResource AmberRimBrush}" BorderThickness="1" Margin="0,0,11,0">
+                            <Grid Width="26" Height="26">
+                                <Ellipse Width="14" Height="14" Fill="{StaticResource PrimaryBrush}" Margin="0,0,0,3" />
+                                <Path Stroke="{StaticResource AmberDeepBrush}" StrokeThickness="1.5" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" Data="M2,15 H24 M6,19 H20 M10,23 H16 M2,8 L4,9 M22,9 L24,8 M13,1 V2" />
+                                <Path Stroke="{StaticResource PaperBrush}" StrokeThickness="2" Data="M4,16.5 H22" />
+                            </Grid>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="HeaderTitle" Text="ABias 实验材料" Style="{StaticResource Heading}" FontSize="18" />
+                            <TextBlock x:Name="HeaderSubtitle" Text="导入试次表与刺激图片，配置 PICO 出题计划"
+                                       FontSize="11.5" Foreground="{StaticResource SecondaryInkBrush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                    <Border Grid.Column="1" CornerRadius="22" Background="{StaticResource FrostBrush}" Padding="3"
+                            BorderBrush="{StaticResource MilkBrush}" BorderThickness="1" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="ImportNavButton" Content="材料导入" Click="ToggleExportWorkspace"
+                                    Style="{StaticResource NavPillButtonActive}" WindowChrome.IsHitTestVisibleInChrome="True" />
+                            <Button x:Name="ExportModeButton" Content="数据导出" Click="ToggleExportWorkspace"
+                                    Style="{StaticResource NavPillButton}" WindowChrome.IsHitTestVisibleInChrome="True" />
+                        </StackPanel>
+                    </Border>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Content="安装到电脑" Style="{StaticResource GhostGlassButton}" Click="InstallToComputer"
+                                WindowChrome.IsHitTestVisibleInChrome="True" />
+                        <Border Width="1" Height="22" Margin="13,0,8,0" Background="{StaticResource DividerBrush}" />
+                        <Button Style="{StaticResource WindowCaptionButton}" Click="MinimizeWindow" ToolTip="最小化" AutomationProperties.Name="最小化">
+                            <Path Style="{StaticResource ButtonGlyph}" Data="M0,0 H11" />
+                        </Button>
+                        <Button x:Name="MaximizeButton" Style="{StaticResource WindowCaptionButton}" Click="ToggleMaximize"
+                                ToolTip="最大化" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
+                            <Grid>
+                                <Path x:Name="MaximizeIcon" Style="{StaticResource ButtonGlyph}" Data="M1,1 H11 V11 H1 Z" />
+                                <Path x:Name="RestoreIcon" Style="{StaticResource ButtonGlyph}" Visibility="Collapsed"
+                                      Data="M1,4 H9 V12 H1 Z M4,4 V1 H12 V9 H9" />
+                            </Grid>
+                        </Button>
+                        <Button Style="{StaticResource WindowCloseButton}" Click="CloseWindow" ToolTip="关闭" AutomationProperties.Name="关闭">
+                            <Path Style="{StaticResource ButtonGlyph}" Data="M1,1 L11,11 M11,1 L1,11" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
 
-        <!-- Workspace 1: Original Material Import -->
-        <Grid x:Name="ImportWorkspaceGrid" Grid.Row="1" Margin="22,18,22,16">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="334" />
-                <ColumnDefinition Width="18" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Border Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="7">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="19,17" x:Name="InputPanel">
-                        <TextBlock FontSize="19" FontWeight="SemiBold" Text="选择要导入的内容" />
-                        <ComboBox x:Name="Mode" SelectionChanged="ChangeMode" Margin="0,11,0,0" Padding="7,6"
-                                  MinHeight="34" AutomationProperties.Name="导入类型">
-                            <ComboBoxItem Content="实验材料包（CSV 与图片）" />
-                            <ComboBoxItem Content="CSV 文件" />
-                            <ComboBoxItem Content="图片文件" />
-                        </ComboBox>
-                        <TextBlock x:Name="ModeHint" Margin="0,8,0,0" TextWrapping="Wrap"
-                                   Foreground="{StaticResource SecondaryInk}" />
+            <Grid x:Name="ImportWorkspaceGrid" Grid.Row="1" Margin="18,15">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="356" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <ContentControl Style="{StaticResource GlassCard}" Padding="6,12,4,12">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="InputPanel" Margin="12,4,10,4">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Style="{StaticResource Step}"><TextBlock Text="1" VerticalAlignment="Center" /></Border>
+                                <TextBlock Style="{StaticResource Heading}" Text="导入材料配置" />
+                            </StackPanel>
+                            <ComboBox x:Name="Mode" SelectionChanged="ChangeMode" Margin="0,13,0,0"
+                                      MinHeight="36" AutomationProperties.Name="导入类型">
+                                <ComboBoxItem Content="实验材料包（CSV 与图片）" />
+                                <ComboBoxItem Content="CSV 文件" />
+                                <ComboBoxItem Content="图片文件" />
+                            </ComboBox>
+                            <TextBlock x:Name="ModeHint" Margin="0,7,0,0" Style="{StaticResource Hint}" />
+                            <StackPanel x:Name="CsvPanel" Margin="0,11,0,0">
+                                <TextBlock Text="试次表" Style="{StaticResource Hint}" FontWeight="SemiBold" />
+                                <DockPanel Margin="0,5,0,0">
+                                    <Button DockPanel.Dock="Right" Content="选 CSV…" Click="ChooseCsv"
+                                            Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
+                                    <TextBox x:Name="CsvPath" Style="{StaticResource PathField}" AutomationProperties.Name="CSV 路径" />
+                                </DockPanel>
+                            </StackPanel>
+                            <StackPanel x:Name="ImageRootPanel" Margin="0,11,0,0">
+                                <TextBlock Text="图片根目录" Style="{StaticResource Hint}" FontWeight="SemiBold" />
+                                <DockPanel Margin="0,5,0,0">
+                                    <Button DockPanel.Dock="Right" Content="选文件夹…" Click="ChooseImageRoot"
+                                            Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
+                                    <TextBox x:Name="ImageRootPath" Style="{StaticResource PathField}" AutomationProperties.Name="图片目录路径" />
+                                </DockPanel>
+                            </StackPanel>
+                            <StackPanel x:Name="ImageFilesPanel" Margin="0,11,0,0" Visibility="Collapsed">
+                                <TextBlock Text="PNG、JPG、JPEG" Style="{StaticResource Hint}" FontWeight="SemiBold" />
+                                <DockPanel Margin="0,5,0,0">
+                                    <Button DockPanel.Dock="Right" Content="选图片…" Click="ChooseImages"
+                                            Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
+                                    <TextBox x:Name="ImageFileSummary" Style="{StaticResource PathField}" AutomationProperties.Name="所选图片" />
+                                </DockPanel>
+                            </StackPanel>
+                            <StackPanel Margin="0,11,0,0">
+                                <TextBlock Text="保存到" Style="{StaticResource Hint}" FontWeight="SemiBold" />
+                                <DockPanel Margin="0,5,0,0">
+                                    <Button DockPanel.Dock="Right" Content="更改…" Click="ChooseDestination"
+                                            Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
+                                    <TextBox x:Name="DestinationPath" Style="{StaticResource PathField}" AutomationProperties.Name="保存目录" />
+                                </DockPanel>
+                            </StackPanel>
+                            <Button x:Name="ImportButton" Content="检查并导入" Click="ImportFiles" Margin="0,15,0,0"
+                                    Style="{StaticResource PrimaryGlassButton}" MinHeight="40" />
+                            <StackPanel x:Name="PicoPlanPanel" Margin="0,15,0,0">
+                                <Border Style="{StaticResource GlassGroup}">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border Style="{StaticResource Step}"><TextBlock Text="2" VerticalAlignment="Center" /></Border>
+                                            <TextBlock Style="{StaticResource Subheading}" Text="推送到 PICO 与出题计划" />
+                                        </StackPanel>
+                                        <TextBlock Style="{StaticResource Hint}" Text="选择已发布的材料包，配置读取顺序与循环规则。" Margin="0,7,0,0" />
+                                        <DockPanel Margin="0,9,0,0">
+                                            <Button x:Name="RefreshPublishedDatasetsButton" DockPanel.Dock="Right" Content="刷新"
+                                                    Click="RefreshPublishedDatasetsClick" Style="{StaticResource CompactGlassButton}" Margin="6,0,0,0" />
+                                            <ComboBox x:Name="PublishedDatasetsCombo" DisplayMemberPath="DisplayText"
+                                                      MinHeight="32" Padding="7,5" ToolTip="材料库中已发布的材料包"
+                                                      AutomationProperties.Name="已导入材料包" />
+                                        </DockPanel>
+                                        <DockPanel Margin="0,8,0,0">
+                                            <TextBlock Text="读取模式" Width="58" VerticalAlignment="Center" FontSize="12"
+                                                       Foreground="{StaticResource SecondaryInkBrush}" />
+                                            <ComboBox x:Name="OrderModeCombo" SelectedIndex="0" MinHeight="30" Padding="6,4" FontSize="12"
+                                                      AutomationProperties.Name="出题读取模式">
+                                                <ComboBoxItem Content="随机读取（分轮无放回洗牌）" />
+                                                <ComboBoxItem Content="顺序读取" />
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,8,0,0">
+                                            <CheckBox x:Name="AvoidAdjacentRepeatCheck" DockPanel.Dock="Right" Content="防跨轮连号"
+                                                      IsChecked="True" VerticalAlignment="Center" FontSize="12"
+                                                      ToolTip="避免上一轮最后一题与下一轮第一题相同" />
+                                            <StackPanel Orientation="Horizontal">
+                                                <CheckBox x:Name="LoopEnabledCheck" Content="启用循环" IsChecked="True"
+                                                          VerticalAlignment="Center" FontSize="12" />
+                                                <TextBlock Text="循环次数" Margin="10,0,4,0" VerticalAlignment="Center" FontSize="12"
+                                                           Foreground="{StaticResource SecondaryInkBrush}" />
+                                                <TextBox x:Name="LoopCountBox" Text="1" Width="44" Padding="3,3" Style="{StaticResource EditField}"
+                                                         MaxLength="3" HorizontalContentAlignment="Center" ToolTip="循环次数，1~100" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,8,0,0">
+                                            <TextBlock Text="随机种子" Width="58" VerticalAlignment="Center" FontSize="12"
+                                                       Foreground="{StaticResource SecondaryInkBrush}" />
+                                            <TextBox x:Name="RandomSeedBox" Text="0" Style="{StaticResource EditField}"
+                                                     ToolTip="0 = 每次自动随机" />
+                                        </DockPanel>
+                                        <TextBlock Margin="0,4,0,0" FontSize="11.5" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource SecondaryInkBrush}"
+                                                   Text="随机种子填 0 表示每次自动随机；填写固定整数可复现出题顺序。" />
+                                        <Button x:Name="WriteLocalPlanButton" Content="写入本地配置（供编辑器测试）"
+                                                Click="WriteLocalActivePlan" Margin="0,10,0,0" FontSize="12" />
+                                        <Button x:Name="PushDatasetToPicoButton" Content="一键推送材料包与配置到 PICO（USB）"
+                                                Click="PushDatasetToPico" Margin="0,7,0,0" FontSize="12"
+                                                Style="{StaticResource PrimaryGlassButton}" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </ContentControl>
 
-                        <StackPanel x:Name="CsvPanel" Margin="0,16,0,0">
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="选 CSV…" Click="ChooseCsv" />
-                                <TextBlock Text="试次表" VerticalAlignment="Center" FontWeight="SemiBold" />
-                            </DockPanel>
-                            <TextBox x:Name="CsvPath" Margin="0,6,0,0" Style="{StaticResource PathField}"
-                                     ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="CSV 路径" />
-                        </StackPanel>
-                        <StackPanel x:Name="ImageRootPanel" Margin="0,13,0,0">
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="选文件夹…" Click="ChooseImageRoot" />
-                                <TextBlock Text="图片根目录" VerticalAlignment="Center" FontWeight="SemiBold" />
-                            </DockPanel>
-                            <TextBox x:Name="ImageRootPath" Margin="0,6,0,0" Style="{StaticResource PathField}"
-                                     ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="图片目录路径" />
-                        </StackPanel>
-                        <StackPanel x:Name="ImageFilesPanel" Visibility="Collapsed" Margin="0,16,0,0">
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="选图片…" Click="ChooseImages" />
-                                <TextBlock Text="PNG、JPG、JPEG" VerticalAlignment="Center" FontWeight="SemiBold" />
-                            </DockPanel>
-                            <TextBox x:Name="ImageFileSummary" Margin="0,6,0,0" Style="{StaticResource PathField}"
-                                     AutomationProperties.Name="所选图片" />
-                        </StackPanel>
-                        <Border Margin="0,17,0,12" Height="1" Background="{StaticResource Line}" />
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition />
+                        <RowDefinition Height="14" />
+                        <RowDefinition Height="176" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <ContentControl Style="{StaticResource GlassCard}">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="更改…" Click="ChooseDestination" />
-                            <TextBlock Text="保存到" VerticalAlignment="Center" FontWeight="SemiBold" />
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                                <TextBlock x:Name="PreviewHeading" Text="试次表预览" Style="{StaticResource Heading}" />
+                                <Border Style="{StaticResource Badge}" HorizontalAlignment="Right" Tag="{Binding Text, ElementName=Summary}">
+                                    <TextBlock x:Name="Summary" Style="{StaticResource SummaryText}" />
+                                </Border>
+                            </DockPanel>
+                            <Grid>
+                                <DataGrid x:Name="PreviewGrid" SelectionChanged="ChangePreviewRow"
+                                          EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                                          VirtualizingPanel.IsVirtualizing="True"
+                                          SelectionMode="Single" IsReadOnly="True" CanUserReorderColumns="False" CanUserSortColumns="False"
+                                          AutomationProperties.Name="CSV 或图片文件预览" />
+                                <StackPanel VerticalAlignment="Center" IsHitTestVisible="False" Visibility="{Binding Visibility, ElementName=EmptyTable}">
+                                    <Path Style="{StaticResource EmptyIcon}" Data="M4,1 H30 Q33,1 33,4 V24 Q33,27 30,27 H4 Q1,27 1,24 V4 Q1,1 4,1 Z M1,9 H33 M1,18 H33 M12,9 V27 M22,9 V27" />
+                                    <TextBlock x:Name="EmptyTable" Style="{StaticResource EmptyHint}" Text="选择 CSV 后预览表头和试次" />
+                                </StackPanel>
+                            </Grid>
                         </DockPanel>
-                        <TextBox x:Name="DestinationPath" Margin="0,6,0,0" Style="{StaticResource PathField}"
-                                 ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="保存目录" />
-                        <Button x:Name="ImportButton" Content="检查并导入" Click="ImportFiles" Margin="0,17,0,0"
-                                Background="{StaticResource Accent}" Foreground="White" BorderBrush="{StaticResource Accent}"
-                                FontWeight="SemiBold" MinHeight="42" />
-                        <Border Margin="0,17,0,12" Height="1" Background="{StaticResource Line}" />
-                        <StackPanel x:Name="PicoPlanPanel">
-                            <TextBlock Text="实机出题顺序与推送到 PICO" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBlock Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap"
-                                       Foreground="{StaticResource SecondaryInk}"
-                                       Text="选择已发布材料包并配置随机规则，无需重新打包即可切换材料与出题顺序。" />
-                            <DockPanel Margin="0,9,0,0">
-                                <Button x:Name="RefreshPublishedDatasetsButton" DockPanel.Dock="Right" Content="刷新"
-                                        Click="RefreshPublishedDatasetsClick" Padding="8,4" MinHeight="28" FontSize="12" Margin="6,0,0,0" />
-                                <ComboBox x:Name="PublishedDatasetsCombo" DisplayMemberPath="DisplayText"
-                                          MinHeight="32" Padding="7,5" ToolTip="材料库中已发布的材料包"
-                                          AutomationProperties.Name="已导入材料包" />
+                    </ContentControl>
+                    <ContentControl Grid.Row="2" Style="{StaticResource GlassCard}" Padding="18,12">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="图片预览" Style="{StaticResource Heading}" Margin="0,0,0,7" />
+                            <Grid>
+                                <StackPanel IsHitTestVisible="False" VerticalAlignment="Center" Visibility="{Binding Visibility, ElementName=EmptyImages}">
+                                    <Path Style="{StaticResource EmptyIcon}" Data="M4,1 H28 Q31,1 31,4 V21 Q31,24 28,24 H4 Q1,24 1,21 V4 Q1,1 4,1 Z M1,19 L10,11 18,19 23,14 31,21 M23,7 A2,2 0 1 1 19,7 A2,2 0 1 1 23,7" />
+                                    <TextBlock x:Name="EmptyImages" Style="{StaticResource EmptyHint}" />
+                                </StackPanel>
+                                <ItemsControl x:Name="ImageTiles">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="3,0">
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="*" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <Border Style="{StaticResource GlassGroup}" Padding="4">
+                                                    <Grid>
+                                                        <TextBlock Text="{Binding Hint}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="5" />
+                                                        <Image Source="{Binding Bitmap}" Stretch="Uniform"
+                                                               AutomationProperties.Name="{Binding Label}" />
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Grid.Row="1" Text="{Binding Label}" ToolTip="{Binding Label}"
+                                                           TextTrimming="CharacterEllipsis" Margin="0,4,0,0" FontSize="11.5" TextAlignment="Center" Foreground="{StaticResource SecondaryInkBrush}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Grid>
+                        </DockPanel>
+                    </ContentControl>
+                    <ListBox x:Name="Issues" Grid.Row="3" Visibility="Collapsed" Margin="0,10,0,0" MaxHeight="90"
+                             AutomationProperties.Name="校验和导入问题">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Grid>
+            <Grid x:Name="ExportWorkspaceGrid" Grid.Row="1" Margin="18,15" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="362" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <ContentControl Style="{StaticResource GlassCard}" Padding="5,12,4,12">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="8,1,7,1">
+                            <Border Style="{StaticResource GlassGroup}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource Step}"><TextBlock Text="1" VerticalAlignment="Center" /></Border>
+                                        <TextBlock Style="{StaticResource Subheading}" Text="数据保存仓库" />
+                                    </StackPanel>
+                                    <DockPanel Margin="0,7,0,0">
+                                        <Button DockPanel.Dock="Right" Content="更改…" Click="ChooseExportWorkspace" Style="{StaticResource CompactGlassButton}" Margin="6,0,0,0" />
+                                        <TextBox x:Name="ExportDirBox" Style="{StaticResource PathField}" />
+                                    </DockPanel>
+                                    <Button Content="导入本地 CSV 文件夹…" Click="ImportLocalTrialFolder" Margin="0,8,0,0" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource GlassGroup}" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button Content="刷新" Click="RefreshUsbDevices" Style="{StaticResource CompactGlassButton}" Padding="7,4" />
+                                            <Button Content="指定 adb" Click="ChooseCustomAdb" Style="{StaticResource CompactGlassButton}" Padding="7,4" Margin="5,0,0,0" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border Style="{StaticResource Step}"><TextBlock Text="2" VerticalAlignment="Center" /></Border>
+                                            <TextBlock Style="{StaticResource Subheading}" FontSize="13.5" Text="USB 有线拉取（PICO）" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <ComboBox x:Name="UsbDeviceCombo" Margin="0,8,0,0" Padding="7,5" MinHeight="32" AutomationProperties.Name="USB 设备" />
+                                    <TextBlock x:Name="UsbStatusHint" Margin="0,5,0,0" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{StaticResource SecondaryInkBrush}" Text="插上 PICO 数据线并开启 USB 调试后点击刷新。" />
+                                    <Button x:Name="PullUsbButton" Content="从 PICO 增量拉取数据（USB）" Click="PullFromPicoUsb"
+                                            Margin="0,9,0,0" Style="{StaticResource PrimaryGlassButton}" />
+                                    <Button x:Name="PushWirelessCfgButton" Content="通过 USB 写入无线配置到 PICO" Click="PushWirelessConfigToPico"
+                                            Margin="0,6,0,0" FontSize="12" ToolTip="把下方局域网地址和配对码直接写入头显，拔线后即可自动无线上传" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource GlassGroup}" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Button x:Name="WirelessToggleButton" DockPanel.Dock="Right" Content="开启无线接收"
+                                                Style="{StaticResource ReceiverButton}" Click="ToggleWirelessReceiver" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border Style="{StaticResource Step}"><TextBlock Text="3" VerticalAlignment="Center" /></Border>
+                                            <TextBlock Style="{StaticResource Subheading}" Text="局域网无线接收" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <CheckBox x:Name="RequirePairCodeCheck" Content="启用配对码校验（保护学号/手机号）"
+                                              IsChecked="True" Margin="0,8,0,0" Checked="WirelessOptionChanged" Unchecked="WirelessOptionChanged" />
+                                    <DockPanel Margin="0,7,0,0">
+                                        <TextBlock Text="配对码：" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <Button DockPanel.Dock="Right" Content="换一个" Click="RegeneratePairCode" Style="{StaticResource CompactGlassButton}" Margin="6,0,0,0" />
+                                        <TextBox x:Name="PairCodeBox" ToolTip="自动生成 4 位数字，也可输入最多 8 位数字" Style="{StaticResource EditField}" MaxLength="8" TextChanged="WirelessOptionChanged" />
+                                    </DockPanel>
+                                    <DockPanel Margin="0,7,0,0">
+                                        <TextBlock Text="头显连接 IP" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <Button DockPanel.Dock="Right" Content="刷新" Click="RefreshWirelessIpClick"
+                                                Style="{StaticResource CompactGlassButton}" Margin="6,0,0,0"
+                                                ToolTip="切换 Wi-Fi 或手机热点后，重新扫描本机局域网 IP" />
+                                        <ComboBox x:Name="WirelessIpCombo" MinHeight="28" Padding="6,3" DisplayMemberPath="DisplayLabel"
+                                                  ToolTip="选择与头显处于同一局域网的电脑 IPv4 地址" />
+                                    </DockPanel>
+                                    <TextBox x:Name="WirelessEndpointBox" IsReadOnly="True" Margin="0,7,0,0" Style="{StaticResource PathField}"
+                                             FontSize="12" Text="未开启无线接收" />
+                                    <TextBlock x:Name="WirelessStatusHint" Margin="0,5,0,0" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{StaticResource SecondaryInkBrush}" Text="无需管理员权限；同局域网下头显自动发现或按配置推送。" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource GlassGroup}" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource Step}"><TextBlock Text="4" VerticalAlignment="Center" /></Border>
+                                        <TextBlock Style="{StaticResource Subheading}" Text="有效反应时（RT）筛选规则" />
+                                    </StackPanel>
+                                    <CheckBox x:Name="UseRecordThresholdCheck" Content="优先使用记录中的 MinRT / MaxRT"
+                                              IsChecked="True" Margin="0,8,0,0" Checked="FilterOptionChanged" Unchecked="FilterOptionChanged" />
+                                    <Grid Margin="0,7,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="最小有效 RT (ms)" FontSize="12" Foreground="{StaticResource SecondaryInkBrush}" />
+                                            <TextBox x:Name="MinRtBox" Style="{StaticResource EditField}" Text="100" Margin="0,3,0,0" LostFocus="FilterTextLostFocus" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="最大有效 RT (ms)" FontSize="12" Foreground="{StaticResource SecondaryInkBrush}" />
+                                            <TextBox x:Name="MaxRtBox" Style="{StaticResource EditField}" Text="3000" Margin="0,3,0,0" LostFocus="FilterTextLostFocus" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                                        <CheckBox x:Name="ExcludeTimeoutCheck" Content="剔除超时" IsChecked="True" Checked="FilterOptionChanged" Unchecked="FilterOptionChanged" />
+                                        <CheckBox x:Name="EnforceTargetLimitCheck" Content="不超作答时限" IsChecked="True" Margin="14,0,0,0" Checked="FilterOptionChanged" Unchecked="FilterOptionChanged" />
+                                    </StackPanel>
+                                    <Button Content="应用 RT 筛选并重算统计" Click="ApplyFilterButtonClick" Margin="0,8,0,0" MinHeight="32" FontSize="12" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </ContentControl>
+
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="1.22*" MinHeight="269" />
+                        <RowDefinition Height="14" />
+                        <RowDefinition Height=".78*" />
+                    </Grid.RowDefinitions>
+                    <ContentControl Style="{StaticResource GlassCard}" Padding="16,13">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top">
+                                <TextBlock Text="实验场次与被试对齐" Style="{StaticResource Heading}" Margin="0,0,12,0" />
+                                <Border Style="{StaticResource Badge}" HorizontalAlignment="Right" Tag="{Binding Text, ElementName=ExportSessionSummary}">
+                                    <TextBlock x:Name="ExportSessionSummary" Style="{StaticResource SummaryText}" />
+                                </Border>
                             </DockPanel>
-                            <DockPanel Margin="0,8,0,0">
-                                <TextBlock Text="读取模式" Width="58" VerticalAlignment="Center" FontSize="12"
-                                           Foreground="{StaticResource SecondaryInk}" />
-                                <ComboBox x:Name="OrderModeCombo" SelectedIndex="0" MinHeight="30" Padding="6,4" FontSize="12"
-                                          AutomationProperties.Name="出题读取模式">
-                                    <ComboBoxItem Content="随机读取（分轮无放回洗牌）" />
-                                    <ComboBoxItem Content="顺序读取" />
-                                </ComboBox>
-                            </DockPanel>
-                            <DockPanel Margin="0,8,0,0">
-                                <CheckBox x:Name="AvoidAdjacentRepeatCheck" DockPanel.Dock="Right" Content="防跨轮连号"
-                                          IsChecked="True" VerticalAlignment="Center" FontSize="12"
-                                          ToolTip="避免上一轮最后一题与下一轮第一题相同" />
+                            <DockPanel DockPanel.Dock="Top" Margin="0,9">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Content="全选" Click="SelectAllSessions" Style="{StaticResource CompactGlassButton}" />
+                                    <Button Content="全不选" Click="ClearSessionSelection" Style="{StaticResource CompactGlassButton}" Margin="5,0,0,0" />
+                                </StackPanel>
                                 <StackPanel Orientation="Horizontal">
-                                    <CheckBox x:Name="LoopEnabledCheck" Content="启用循环" IsChecked="True"
-                                              VerticalAlignment="Center" FontSize="12" />
-                                    <TextBlock Text="循环次数" Margin="10,0,4,0" VerticalAlignment="Center" FontSize="12"
-                                               Foreground="{StaticResource SecondaryInk}" />
-                                    <TextBox x:Name="LoopCountBox" Text="1" Width="42" Style="{StaticResource EditField}"
-                                             MaxLength="3" HorizontalContentAlignment="Center" ToolTip="循环次数，1~100" />
+                                    <Button Content="导入被试名单 CSV…" Click="ImportSubjectRoster" Style="{StaticResource CompactGlassButton}" />
+                                    <Button Content="按顺序批量对齐" Click="AutoAlignSubjectsByOrder" Style="{StaticResource CompactGlassButton}"
+                                            Margin="6,0,0,0" ToolTip="按名单顺序把被试信息依次对齐到当前勾选的场次" />
                                 </StackPanel>
                             </DockPanel>
-                            <DockPanel Margin="0,8,0,0">
-                                <TextBlock Text="随机种子" Width="58" VerticalAlignment="Center" FontSize="12"
-                                           Foreground="{StaticResource SecondaryInk}" />
-                                <TextBox x:Name="RandomSeedBox" Text="0" Style="{StaticResource EditField}"
-                                         ToolTip="0 = 每次自动随机" />
-                            </DockPanel>
-                            <TextBlock Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap"
-                                       Foreground="{StaticResource SecondaryInk}"
-                                       Text="随机种子填 0 表示每次自动随机；填写固定整数可复现出题顺序。" />
-                            <Button x:Name="WriteLocalPlanButton" Content="写入本地配置（供编辑器测试）"
-                                    Click="WriteLocalActivePlan" Margin="0,10,0,0" MinHeight="34" FontSize="12" />
-                            <Button x:Name="PushDatasetToPicoButton" Content="一键推送材料包与配置到 PICO（USB）"
-                                    Click="PushDatasetToPico" Margin="0,7,0,0" MinHeight="40" FontSize="12"
-                                    Background="{StaticResource Accent}" Foreground="White"
-                                    BorderBrush="{StaticResource Accent}" FontWeight="SemiBold" />
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-
-            <Grid Grid.Column="2">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="12" />
-                    <RowDefinition Height="170" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Border Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="7"
-                        Padding="15,13,15,12">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <DockPanel Margin="0,0,0,10">
-                            <TextBlock DockPanel.Dock="Right" x:Name="Summary" Foreground="{StaticResource SecondaryInk}"
-                                       VerticalAlignment="Center" />
-                            <TextBlock x:Name="PreviewHeading" Text="试次表预览" FontSize="18" FontWeight="SemiBold" />
-                        </DockPanel>
-                        <DataGrid x:Name="PreviewGrid" Grid.Row="1" SelectionChanged="ChangePreviewRow"
-                                  AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
-                                  CanUserReorderColumns="False" CanUserSortColumns="False" IsReadOnly="True"
-                                  EnableRowVirtualization="True" EnableColumnVirtualization="True"
-                                  SelectionMode="Single" HeadersVisibility="Column" RowHeight="32"
-                                  Background="White" BorderBrush="{StaticResource Line}" GridLinesVisibility="Horizontal"
-                                  HorizontalGridLinesBrush="#E6EFEB" AlternatingRowBackground="#F8FAF9"
-                                  AutomationProperties.Name="CSV 或图片文件预览" />
-                        <TextBlock x:Name="EmptyTable" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
-                                   Text="选择 CSV 后预览表头和试次" Foreground="{StaticResource SecondaryInk}"
-                                   IsHitTestVisible="False" Margin="12" />
-                    </Grid>
-                </Border>
-                <Border Grid.Row="2" Background="#E9F2EE" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                        CornerRadius="7" Padding="13,9">
-                    <DockPanel>
-                        <TextBlock DockPanel.Dock="Top" Text="图片预览" FontWeight="SemiBold" Margin="0,0,0,5" />
-                        <Grid>
-                            <TextBlock x:Name="EmptyImages" Text="选中一条试次查看对应的图片"
-                                       Foreground="{StaticResource SecondaryInk}" HorizontalAlignment="Center"
-                                       VerticalAlignment="Center" />
-                            <ItemsControl x:Name="ImageTiles">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="3,0">
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="*" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <Border Background="White" CornerRadius="3" BorderBrush="#CBDED7" BorderThickness="1">
-                                                <Grid>
-                                                    <TextBlock Text="{Binding Hint}" Foreground="#526A70" TextWrapping="Wrap"
-                                                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="5" />
-                                                    <Image Source="{Binding Bitmap}" Stretch="Uniform"
-                                                           AutomationProperties.Name="{Binding Label}" />
-                                                </Grid>
-                                            </Border>
-                                            <TextBlock Grid.Row="1" Text="{Binding Label}" ToolTip="{Binding Label}"
-                                                       TextTrimming="CharacterEllipsis" Margin="0,4,0,0" FontSize="11" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </Grid>
-                    </DockPanel>
-                </Border>
-                <ListBox x:Name="Issues" Grid.Row="3" Visibility="Collapsed" Margin="0,9,0,0" MaxHeight="86"
-                         BorderThickness="1" BorderBrush="#D9B2A7" Background="#FFF5F2" Foreground="#8B3428"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="校验和导入问题">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="3,3" /></DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </Grid>
-        </Grid>
-
-        <!-- Workspace 2: PICO Data Export (USB + LAN Wireless + Roster Alignment + 4-Sheet Excel) -->
-        <Grid x:Name="ExportWorkspaceGrid" Grid.Row="1" Margin="22,18,22,16" Visibility="Collapsed">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="346" />
-                <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <!-- Left Control Column -->
-            <Border Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="7">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="16,15">
-                        <!-- Workspace Folder -->
-                        <TextBlock Text="1. 数据保存仓库" FontSize="15" FontWeight="SemiBold" />
-                        <DockPanel Margin="0,7,0,0">
-                            <Button DockPanel.Dock="Right" Content="更改…" Click="ChooseExportWorkspace" Margin="6,0,0,0" />
-                            <TextBox x:Name="ExportDirBox" IsReadOnly="True" Style="{StaticResource PathField}"
-                                     ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                        </DockPanel>
-                        <Button Content="导入本地 CSV 文件夹（兜底）…" Click="ImportLocalTrialFolder" Margin="0,8,0,0" />
-
-                        <Border Margin="0,13,0,11" Height="1" Background="{StaticResource Line}" />
-
-                        <!-- USB ADB Pull -->
-                        <DockPanel>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                <Button Content="刷新" Click="RefreshUsbDevices" Padding="9,4" MinHeight="28" FontSize="12" />
-                                <Button Content="指定 adb" Click="ChooseCustomAdb" Padding="9,4" MinHeight="28" FontSize="12" Margin="5,0,0,0" />
-                            </StackPanel>
-                            <TextBlock Text="2. USB 有线拉取（PICO）" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        </DockPanel>
-                        <ComboBox x:Name="UsbDeviceCombo" Margin="0,8,0,0" Padding="7,5" MinHeight="32" />
-                        <TextBlock x:Name="UsbStatusHint" Margin="0,5,0,0" FontSize="12" TextWrapping="Wrap"
-                                   Foreground="{StaticResource SecondaryInk}" Text="插上 PICO 数据线并开启 USB 调试后点击刷新。" />
-                        <Button x:Name="PullUsbButton" Content="从 PICO 增量拉取数据（USB）" Click="PullFromPicoUsb"
-                                Margin="0,9,0,0" Background="{StaticResource Accent}" Foreground="White"
-                                BorderBrush="{StaticResource Accent}" FontWeight="SemiBold" MinHeight="38" />
-                        <Button x:Name="PushWirelessCfgButton" Content="通过 USB 写入无线配置到 PICO" Click="PushWirelessConfigToPico"
-                                Margin="0,6,0,0" FontSize="12" ToolTip="把下方局域网地址和配对码直接写入头显，拔线后即可自动无线上传" />
-
-                        <Border Margin="0,13,0,11" Height="1" Background="{StaticResource Line}" />
-
-                        <!-- LAN Wireless Receiver -->
-                        <DockPanel>
-                            <Button x:Name="WirelessToggleButton" DockPanel.Dock="Right" Content="开启无线接收"
-                                    Click="ToggleWirelessReceiver" Padding="10,4" MinHeight="30" />
-                            <TextBlock Text="3. 局域网无线接收" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        </DockPanel>
-                        <CheckBox x:Name="RequirePairCodeCheck" Content="启用配对码校验（保护学号/手机号）"
-                                  IsChecked="True" Margin="0,8,0,0" Checked="WirelessOptionChanged" Unchecked="WirelessOptionChanged" />
-                        <DockPanel Margin="0,7,0,0">
-                            <TextBlock Text="配对码：" VerticalAlignment="Center" Margin="0,0,6,0" />
-                            <Button DockPanel.Dock="Right" Content="换一个" Click="RegeneratePairCode" Padding="8,4" MinHeight="28" FontSize="12" Margin="6,0,0,0" />
-                            <TextBox x:Name="PairCodeBox" ToolTip="自动生成 4 位数字，也可输入最多 8 位数字" Style="{StaticResource EditField}" MaxLength="8" TextChanged="WirelessOptionChanged" />
-                        </DockPanel>
-                        <DockPanel Margin="0,7,0,0">
-                            <TextBlock Text="写入头显的 IP" VerticalAlignment="Center" Margin="0,0,8,0" />
-                            <Button DockPanel.Dock="Right" Content="刷新" Click="RefreshWirelessIpClick"
-                                    Padding="9,4" MinHeight="28" FontSize="12" Margin="6,0,0,0"
-                                    ToolTip="切换 Wi-Fi 或手机热点后，重新扫描本机局域网 IP" />
-                            <ComboBox x:Name="WirelessIpCombo" MinHeight="28" Padding="6,3" DisplayMemberPath="DisplayLabel"
-                                      ToolTip="选择与头显处于同一局域网的电脑 IPv4 地址" />
-                        </DockPanel>
-                        <TextBox x:Name="WirelessEndpointBox" IsReadOnly="True" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Margin="0,7,0,0" Style="{StaticResource PathField}"
-                                 FontSize="12" Text="未开启无线接收" />
-                        <TextBlock x:Name="WirelessStatusHint" Margin="0,5,0,0" FontSize="12" TextWrapping="Wrap"
-                                   Foreground="{StaticResource SecondaryInk}" Text="无需管理员权限；同局域网下头显自动发现或按配置推送。" />
-
-                        <Border Margin="0,13,0,11" Height="1" Background="{StaticResource Line}" />
-
-                        <!-- Adjustable RT Filter -->
-                        <TextBlock Text="4. 有效反应时（RT）筛选规则" FontSize="15" FontWeight="SemiBold" />
-                        <CheckBox x:Name="UseRecordThresholdCheck" Content="优先沿用游戏记录自带变量 (MinRT/MaxRT)"
-                                  IsChecked="True" Margin="0,8,0,0" Checked="FilterOptionChanged" Unchecked="FilterOptionChanged" />
-                        <Grid Margin="0,7,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="10" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="最小有效 RT (ms)" FontSize="12" Foreground="{StaticResource SecondaryInk}" />
-                                <TextBox x:Name="MinRtBox" Style="{StaticResource EditField}" Text="100" Margin="0,3,0,0" LostFocus="FilterTextLostFocus" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="最大有效 RT (ms)" FontSize="12" Foreground="{StaticResource SecondaryInk}" />
-                                <TextBox x:Name="MaxRtBox" Style="{StaticResource EditField}" Text="3000" Margin="0,3,0,0" LostFocus="FilterTextLostFocus" />
-                            </StackPanel>
-                        </Grid>
-                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
-                            <CheckBox x:Name="ExcludeTimeoutCheck" Content="剔除超时" IsChecked="True" Checked="FilterOptionChanged" Unchecked="FilterOptionChanged" />
-                            <CheckBox x:Name="EnforceTargetLimitCheck" Content="不超作答时限" IsChecked="True" Margin="14,0,0,0" Checked="FilterOptionChanged" Unchecked="FilterOptionChanged" />
-                        </StackPanel>
-                        <Button Content="应用 RT 筛选并重算统计" Click="ApplyFilterButtonClick" Margin="0,8,0,0" MinHeight="32" FontSize="12" />
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-
-            <!-- Right Area: Session Alignment + Trial Detail Preview -->
-            <Grid Grid.Column="2">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="1.15*" />
-                    <RowDefinition Height="12" />
-                    <RowDefinition Height="0.85*" />
-                </Grid.RowDefinitions>
-
-                <!-- Top: Session List & Subject Roster Alignment -->
-                <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="7" Padding="14,12">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <DockPanel Margin="0,0,0,8">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                <Button Content="导入被试名单 CSV…" Click="ImportSubjectRoster" Padding="10,4" MinHeight="30" FontSize="12" />
-                                <Button Content="按顺序批量对齐" Click="AutoAlignSubjectsByOrder" Padding="10,4" MinHeight="30" FontSize="12" Margin="6,0,0,0"
-                                        ToolTip="按名单顺序把被试信息依次对齐到当前勾选的场次" />
-                                <Button Content="全选" Click="SelectAllSessions" Padding="9,4" MinHeight="30" FontSize="12" Margin="6,0,0,0" />
-                                <Button Content="全不选" Click="ClearSessionSelection" Padding="9,4" MinHeight="30" FontSize="12" Margin="4,0,0,0" />
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="实验场次与被试对齐" FontSize="17" FontWeight="SemiBold" />
-                                <TextBlock x:Name="ExportSessionSummary" Margin="10,0,0,0" VerticalAlignment="Center"
-                                           Foreground="{StaticResource SecondaryInk}" FontSize="12" />
-                            </StackPanel>
-                        </DockPanel>
-
-                        <!-- Quick Bind Bar -->
-                        <DockPanel Grid.Row="1" Margin="0,0,0,8" Background="#F4F8F6">
-                            <Border BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="8,5">
+                            <Border DockPanel.Dock="Top" Style="{StaticResource GlassGroup}" Margin="0,0,0,10" Padding="10,6">
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="绑定到当前选中场次" Click="BindSelectedSubjectToSession"
-                                            Padding="10,4" MinHeight="28" FontSize="12" Margin="8,0,0,0" />
-                                    <TextBlock DockPanel.Dock="Left" Text="已导入被试名单：" VerticalAlignment="Center" FontSize="12"
-                                               Foreground="{StaticResource SecondaryInk}" Margin="0,0,6,0" />
-                                    <ComboBox x:Name="RosterCombo" DisplayMemberPath="DisplayLabel" MinHeight="28" Padding="6,3" FontSize="12" />
+                                            Style="{StaticResource CompactGlassButton}" Margin="8,0,0,0" />
+                                    <TextBlock Text="被试名单" Style="{StaticResource Hint}" Margin="0,0,9,0" />
+                                    <ComboBox x:Name="RosterCombo" DisplayMemberPath="DisplayLabel" MinHeight="29" FontSize="12"
+                                              AutomationProperties.Name="已导入被试名单" />
                                 </DockPanel>
                             </Border>
+                            <Grid>
+                                <DataGrid x:Name="SessionsGrid" SelectionMode="Single"
+                                          EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                                          VirtualizingPanel.IsVirtualizing="True"
+                                          SelectionChanged="SessionsGridSelectionChanged" CellEditEnding="SessionsGridCellEditEnding">
+                                    <DataGrid.Columns>
+                                        <DataGridCheckBoxColumn Header="选" Binding="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="40"
+                                                                ElementStyle="{StaticResource GlassCheckBoxCellStyle}"
+                                                                EditingElementStyle="{StaticResource GlassCheckBoxEditorStyle}" />
+                                        <DataGridTextColumn Header="来源" Binding="{Binding SourceChannel}" IsReadOnly="True" Width="54" />
+                                        <DataGridTextColumn Header="状态" Binding="{Binding SyncBadge}" IsReadOnly="True" Width="62" />
+                                        <DataGridTextColumn Header="记录时间" Binding="{Binding RecordedTime}" IsReadOnly="True" Width="154" />
+                                        <DataGridTextColumn Header="UID" Binding="{Binding SubjectUID, UpdateSourceTrigger=PropertyChanged}" EditingElementStyle="{StaticResource GridEditor}" Width="78" />
+                                        <DataGridTextColumn Header="学号" Binding="{Binding StudentId, UpdateSourceTrigger=PropertyChanged}" EditingElementStyle="{StaticResource GridEditor}" Width="98" />
+                                        <DataGridTextColumn Header="电话号码" Binding="{Binding Phone, UpdateSourceTrigger=PropertyChanged}" EditingElementStyle="{StaticResource GridEditor}" Width="104" />
+                                        <DataGridTextColumn Header="组别" Binding="{Binding Group, UpdateSourceTrigger=PropertyChanged}" EditingElementStyle="{StaticResource GridEditor}" Width="72" />
+                                        <DataGridTextColumn Header="模块" Binding="{Binding Module, UpdateSourceTrigger=PropertyChanged}" EditingElementStyle="{StaticResource GridEditor}" Width="62" />
+                                        <DataGridTextColumn Header="阶段" Binding="{Binding Phase, UpdateSourceTrigger=PropertyChanged}" EditingElementStyle="{StaticResource GridEditor}" Width="64" />
+                                        <DataGridTextColumn Header="总试次" Binding="{Binding TotalTrials}" IsReadOnly="True" Width="56" />
+                                        <DataGridTextColumn Header="有效" Binding="{Binding ValidTrials}" IsReadOnly="True" Width="50" />
+                                        <DataGridTextColumn Header="剔除" Binding="{Binding ExcludeRateText}" IsReadOnly="True" Width="82" />
+                                        <DataGridTextColumn Header="有效ACC" Binding="{Binding ValidAccText}" IsReadOnly="True" Width="70" />
+                                        <DataGridTextColumn Header="平均RT(ms)" Binding="{Binding MeanValidRtText}" IsReadOnly="True" Width="96" />
+                                        <DataGridTextColumn Header="原始文件名" Binding="{Binding FileName}" IsReadOnly="True" Width="210" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <TextBlock x:Name="EmptySessionsHint" Style="{StaticResource EmptyHint}" Margin="12,30,12,4"
+                                           Text="通过 USB、局域网或本地 CSV 文件夹加载实验场次" />
+                            </Grid>
                         </DockPanel>
-
-                        <DataGrid x:Name="SessionsGrid" Grid.Row="2" AutoGenerateColumns="False"
-                                  CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Single"
-                                  HeadersVisibility="Column" RowHeight="31" Background="White"
-                                  BorderBrush="{StaticResource Line}" GridLinesVisibility="Horizontal"
-                                  HorizontalGridLinesBrush="#E6EFEB" AlternatingRowBackground="#F8FAF9"
-                                  SelectionChanged="SessionsGridSelectionChanged" CellEditEnding="SessionsGridCellEditEnding">
-                            <DataGrid.Columns>
-                                <DataGridCheckBoxColumn Header="选" Binding="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="36" />
-                                <DataGridTextColumn Header="来源" Binding="{Binding SourceChannel}" IsReadOnly="True" Width="54" />
-                                <DataGridTextColumn Header="状态" Binding="{Binding SyncBadge}" IsReadOnly="True" Width="62" />
-                                <DataGridTextColumn Header="记录时间" Binding="{Binding RecordedTime}" IsReadOnly="True" Width="136" />
-                                <DataGridTextColumn Header="UID" Binding="{Binding SubjectUID, UpdateSourceTrigger=PropertyChanged}" Width="78" />
-                                <DataGridTextColumn Header="学号" Binding="{Binding StudentId, UpdateSourceTrigger=PropertyChanged}" Width="98" />
-                                <DataGridTextColumn Header="电话号码" Binding="{Binding Phone, UpdateSourceTrigger=PropertyChanged}" Width="104" />
-                                <DataGridTextColumn Header="组别" Binding="{Binding Group, UpdateSourceTrigger=PropertyChanged}" Width="72" />
-                                <DataGridTextColumn Header="模块" Binding="{Binding Module, UpdateSourceTrigger=PropertyChanged}" Width="62" />
-                                <DataGridTextColumn Header="阶段" Binding="{Binding Phase, UpdateSourceTrigger=PropertyChanged}" Width="56" />
-                                <DataGridTextColumn Header="总试次" Binding="{Binding TotalTrials}" IsReadOnly="True" Width="56" />
-                                <DataGridTextColumn Header="有效" Binding="{Binding ValidTrials}" IsReadOnly="True" Width="50" />
-                                <DataGridTextColumn Header="剔除" Binding="{Binding ExcludeRateText}" IsReadOnly="True" Width="82" />
-                                <DataGridTextColumn Header="有效ACC" Binding="{Binding ValidAccText}" IsReadOnly="True" Width="70" />
-                                <DataGridTextColumn Header="平均RT(ms)" Binding="{Binding MeanValidRtText}" IsReadOnly="True" Width="84" />
-                                <DataGridTextColumn Header="原始文件名" Binding="{Binding FileName}" IsReadOnly="True" Width="210" />
-                            </DataGrid.Columns>
-                        </DataGrid>
-                        <TextBlock x:Name="EmptySessionsHint" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
-                                   Text="尚未加载实验数据。请通过左侧 USB 拉取、局域网无线接收或导入本地 CSV 文件夹。"
-                                   Foreground="{StaticResource SecondaryInk}" IsHitTestVisible="False" />
-                    </Grid>
-                </Border>
-
-                <!-- Bottom: Selected Session Trial Preview -->
-                <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="7" Padding="14,11">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <DockPanel Margin="0,0,0,8">
-                            <TextBlock DockPanel.Dock="Right" x:Name="TrialDetailSummary" FontSize="12"
-                                       Foreground="{StaticResource SecondaryInk}" VerticalAlignment="Center" />
-                            <TextBlock Text="试次明细预览（双击上方单元格可直接补录/修改被试与阶段信息）" FontSize="14" FontWeight="SemiBold" />
+                    </ContentControl>
+                    <ContentControl Grid.Row="2" Style="{StaticResource GlassCard}" Padding="16,13">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top">
+                                <TextBlock Text="试次明细预览" Style="{StaticResource Heading}" Margin="0,0,10,0" />
+                                <Border Style="{StaticResource Badge}" HorizontalAlignment="Right" Tag="{Binding Text, ElementName=TrialDetailSummary}">
+                                    <TextBlock x:Name="TrialDetailSummary" Style="{StaticResource SummaryText}" />
+                                </Border>
+                            </DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="双击上方表格中的可编辑单元格，可补录被试与阶段信息。" Style="{StaticResource Hint}" Margin="0,4,0,9" />
+                            <Grid>
+                                <DataGrid x:Name="TrialDetailGrid" IsReadOnly="True" RowHeight="30"
+                                          EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                                          VirtualizingPanel.IsVirtualizing="True" />
+                                <TextBlock x:Name="EmptyDetailHint" Style="{StaticResource EmptyHint}"
+                                           Text="选择一场实验，查看全部试次、双时间戳与控制表透传列" />
+                            </Grid>
                         </DockPanel>
-                        <DataGrid x:Name="TrialDetailGrid" Grid.Row="1" AutoGenerateColumns="False"
-                                  CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True"
-                                  EnableRowVirtualization="True" EnableColumnVirtualization="True"
-                                  HeadersVisibility="Column" RowHeight="29" Background="White"
-                                  BorderBrush="{StaticResource Line}" GridLinesVisibility="Horizontal"
-                                  HorizontalGridLinesBrush="#E6EFEB" AlternatingRowBackground="#F8FAF9" />
-                        <TextBlock x:Name="EmptyDetailHint" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
-                                   Text="选中上方一场实验记录后，在此预览全部试次、双时间戳与控制表透传列"
-                                   Foreground="{StaticResource SecondaryInk}" IsHitTestVisible="False" />
-                    </Grid>
-                </Border>
+                    </ContentControl>
+                </Grid>
             </Grid>
-        </Grid>
 
-        <!-- Footer -->
-        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="22,0">
-            <DockPanel>
-                <StackPanel x:Name="ImportFooterButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="OpenResult" Content="打开保存位置" Click="OpenSavedFolder" IsEnabled="False" Margin="10,0,0,0" />
-                </StackPanel>
-                <StackPanel x:Name="ExportFooterButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                    <Button Content="导出选中（单场独立 Excel）" Click="ExportSelectedSingleExcels"
-                            Background="{StaticResource Accent}" Foreground="White" BorderBrush="{StaticResource Accent}" FontWeight="SemiBold" />
-                    <Button Content="合并选中为总 Excel 表" Click="ExportSelectedMergedExcel" Margin="8,0,0,0" FontWeight="SemiBold" />
-                    <Button Content="打开导出目录" Click="OpenExportOutputDir" Margin="8,0,0,0" />
-                </StackPanel>
-                <TextBlock x:Name="Status" Text="请选择要导入的文件。" VerticalAlignment="Center"
-                           FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                           AutomationProperties.LiveSetting="Polite" />
-            </DockPanel>
-        </Border>
+            <Border Grid.Row="2" Style="{StaticResource GlassBand}" BorderThickness="0,1,0,0" Padding="20,0">
+                <DockPanel>
+                    <StackPanel x:Name="ImportFooterButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="OpenResult" Content="打开保存位置" Click="OpenSavedFolder" IsEnabled="False" Margin="12,0,0,0" />
+                    </StackPanel>
+                    <StackPanel x:Name="ExportFooterButtons" DockPanel.Dock="Right" Orientation="Horizontal"
+                                VerticalAlignment="Center" Visibility="Collapsed" Margin="12,0,0,0">
+                        <Button Content="导出选中（单场独立 Excel）" Click="ExportSelectedSingleExcels" Style="{StaticResource PrimaryGlassButton}" />
+                        <Button Content="合并选中为总 Excel 表" Click="ExportSelectedMergedExcel" Margin="8,0,0,0" />
+                        <Button Content="打开导出目录" Click="OpenExportOutputDir" Margin="8,0,0,0" />
+                    </StackPanel>
+                    <Border x:Name="StatusHalo" Background="{DynamicResource AmberGlassBrush}" Width="20" Height="20" CornerRadius="10"
+                            VerticalAlignment="Center" Margin="0,0,9,0">
+                        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{DynamicResource AmberBrush}" />
+                    </Border>
+                    <TextBlock x:Name="Status" Text="请选择要导入的文件。" VerticalAlignment="Center" LineHeight="19"
+                               MaxHeight="40" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                </DockPanel>
+            </Border>
+            <ProgressBar Grid.Row="2" x:Name="BusyProgress" Visibility="Collapsed" VerticalAlignment="Top" />
+        </Grid>
     </Grid>
 </Window>

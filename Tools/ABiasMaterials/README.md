@@ -24,11 +24,10 @@ F 盘工程内的便携版默认保存到 `PicoGame/Saved/ABiasDatasets`。可�
 
 - 选择「CSV 文件」可导入一份普通 UTF-8 CSV，保存在材料库的 `Inbox/CSV`。
 - 选择「图片文件」可多选 PNG、JPG、JPEG，保存在材料库的 `Inbox/Images`。图片长宽最高为 4096 像素。
-- 「修改」保留后续版本修改入口；右上角「数据导出」按钮可切换到 **PICO 实验数据导出工作台**。
 
 ## 导出 PICO 实验数据（USB + 局域网无线）
 
-点击窗口右上角「数据导出」即可进入数据导出工作台（再点「返回材料导入」可切回导入界面），无需安装 Python 或整套 Android SDK：
+点击窗口顶栏中间的「数据导出」进入数据导出工作台，点击「材料导入」可切回导入界面。无需安装 Python 或整套 Android SDK。
 
 1. **USB 有线增量拉取**：
    - 工具自动查找同目录 `adb\adb.exe`、系统 `PATH`、`ANDROID_HOME` 或用户手动指定的 `adb.exe`（路径仅保存在当前用户私有目录 `%LocalAppData%\ABiasMaterials\adb_path.txt`）。
