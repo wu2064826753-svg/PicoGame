@@ -38,6 +38,19 @@
 
 3. 等待编辑器完成首次资源初始化。如果提示缺少 `PICOOpenXR`，请确认插件已正确安装至打开工程所用的 UE 5.6 实例或 `Plugins/` 目录。
 
+### 运行 `L_Office`
+
+- 桌面检查使用播放菜单的「选中的视口」或「新建编辑器窗口（PIE）」。工程使用 VR 游戏模式，开始菜单使用 VR 手柄交互。
+- Windows PCVR 调试先让 PICO Business Streaming 连接头显，再启动 SteamVR。SteamVR 识别头显后打开 UE，在播放菜单选择「VR 预览」。把手柄射线对准「开始游戏」，扣右手扳机。
+- 如果 SteamVR 已运行但 UE 日志在 `xrCreateInstance` 返回 `XR_ERROR_VALIDATION_FAILURE`，可对 PICO OpenXR 6.0.0 应用下方的 Windows 兼容补丁。已在 UE 5.6.1 验证 OpenXR 初始化成功，UE 识别到 `SteamVR/OpenXR : pico`。
+- CSV 和图片导入从蓝图的 `ABias > Experiment Files` 节点调用。[实验材料导入说明](Plugins/VRExpansionPlugin-5.6-Locked/VRExpansionPlugin/ABiasDataset.md)
+
+### Windows PICO OpenXR 兼容补丁
+
+1. 安装 [PICO OpenXR](https://developer.picoxr.com/document/unreal-openxr/ue-openxr-quickstart/)，把适用于 UE 5.6 的 PICO OpenXR 6.0.0 插件副本放在工程的 `Plugins/PICOOpenXR`。
+2. 在仓库根目录运行 `git apply Tools/Patches/pico-openxr-steamvr-win64.patch`。
+3. 从修改后的源码重新编译 Win64 编辑器模块 `PICOOpenXRHMD`，然后在 SteamVR 识别到头显后重开 UE。补丁保留 PICO Android 路径，并从 Windows 初始化请求中移除 SteamVR 拒绝的两个可选控制器模型扩展。
+
 ---
 
 ## 四、 仓库目录与协作规范 / Repository Structure

@@ -1,5 +1,19 @@
 # PICO 点探测实验数据
 
+## 电梯门材料导入验收
+
+用桌面程序导入点探测材料包后，在本机的 `Config/DefaultGame.ini` 末尾添加以下配置。填写导入版本目录中 `dataset.json` 的 `datasetId` 和 `version`，然后重新打开工程。
+
+```ini
+[ABias.DotProbe]
+DatasetId=<导入材料的 ID>
+Version=1
+```
+
+测试用的是 Unity 原版 `tt1.csv`，包含一条试次、两张图片，目标位置为左。一行材料会在现有区段内重复使用。本机导入的材料位于 `Saved/ABiasDatasets`。
+
+打开 `L_Office`，从「开始游戏」进入点探测。提示图出现时，左右电梯门会显示试次表对应位置的图片。可在输出日志搜索 `LogABiasDotProbe` 核对 CSV 行、两张图的相对路径和目标方向。在 UE 5.6.1 的 PIE 验证中，第一条试次读取了 CSV 第 2 行，两张导入纹理都已绑定到相应电梯门的 `PhotoTexture` 材质参数，目标为左。PICO 真机验收待进行。
+
 ## 取回结果
 
 1. 在已安装本版本游戏的 PICO 上进行实验。第一次进入反馈阶段时创建 CSV，此后每个试次追加一行并关闭文件。没有学号、电话或组别字段。
