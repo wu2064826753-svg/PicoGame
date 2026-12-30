@@ -19,6 +19,10 @@ namespace ABiasMaterials
         private const int WcaAccentPolicy = 19;
         private const int RemoteSession = 0x1000;
         private const int NotifyForThisSession = 0;
+        private const int DeviceChangeMessage = 0x0219;
+        private const int DbtDevNodesChanged = 0x0007;
+        private const int DbtDeviceArrival = 0x8000;
+        private const int DbtDeviceRemoveComplete = 0x8004;
 
         private readonly HwndSource source;
         private readonly FrameworkElement canvas;
@@ -27,10 +31,12 @@ namespace ABiasMaterials
         private bool pendingLayout;
         private bool sessionNotificationRegistered;
         private bool disposed;
+        private DispatcherTimer deviceChangeTimer;
 
         public bool IsGlassEnabled { get; private set; }
         public event Action LayoutChanged;
         public event Action GlassChanged;
+        public event Action DeviceChanged;
 
         public GlassWindowHelper(Window window, FrameworkElement canvas)
         {
@@ -49,6 +55,14 @@ namespace ABiasMaterials
             if (message == Destroy)
                 UnregisterSessionNotification();
 
+            if (message == DeviceChangeMessage)
+            {
+                long changeType = wParam.ToInt64();
+                if (changeType == DbtDevNodesChanged || changeType == DbtDeviceArrival ||
+                    changeType == DbtDeviceRemoveComplete)
+                    ScheduleDeviceChanged();
+            }
+
             if (message == SettingChange || message == DisplayChange || message == DpiChanged ||
                 (message == WindowPosChanged && IsZoomed(hwnd)))
                 ScheduleLayoutUpdate();
@@ -60,6 +74,36 @@ namespace ABiasMaterials
                 canvas.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(Refresh));
             }
             return IntPtr.Zero;
+        }
+
+        private void ScheduleDeviceChanged()
+        {
+            if (disposed || source.IsDisposed) return;
+            try
+            {
+                if (deviceChangeTimer == null)
+                {
+                    deviceChangeTimer = new DispatcherTimer(DispatcherPriority.Background, canvas.Dispatcher)
+                    {
+                        Interval = TimeSpan.FromMilliseconds(600)
+                    };
+                    deviceChangeTimer.Tick += DeviceChangeTimerTick;
+                }
+                deviceChangeTimer.Stop();
+                deviceChangeTimer.Interval = TimeSpan.FromMilliseconds(600);
+                deviceChangeTimer.Start();
+            }
+            catch (Exception)
+            {
+                // Device notifications are advisory; never disturb the UI message loop.
+            }
+        }
+
+        private void DeviceChangeTimerTick(object sender, EventArgs args)
+        {
+            deviceChangeTimer?.Stop();
+            if (disposed || source.IsDisposed) return;
+            DeviceChanged?.Invoke();
         }
 
         private void Refresh()
@@ -234,9 +278,16 @@ namespace ABiasMaterials
         {
             if (disposed) return;
             disposed = true;
+            if (deviceChangeTimer != null)
+            {
+                deviceChangeTimer.Stop();
+                deviceChangeTimer.Tick -= DeviceChangeTimerTick;
+                deviceChangeTimer = null;
+            }
             UnregisterSessionNotification();
             LayoutChanged = null;
             GlassChanged = null;
+            DeviceChanged = null;
             if (!source.IsDisposed) source.RemoveHook(WindowMessage);
         }
 

@@ -501,6 +501,63 @@ namespace ABiasMaterials
             }
         }
 
+        /// <summary>
+        /// Fast path: when the target headset already holds this dataset version, only
+        /// active_plan.json is replaced atomically. Otherwise falls back to a full push.
+        /// </summary>
+        public static void PushActivePlanOnly(string adbPath, string deviceSerial, LocalDatasetEntry dataset,
+            DotProbeActivePlan plan, string preferredTempDir = null)
+        {
+            string localDir = ValidateDotProbeDataset(dataset, plan);
+            string devArg = DeviceArgument(deviceSerial);
+            string remoteVersion = $"{RemoteDatasetsDir}/{plan.DatasetId}/{plan.Version.ToString(CultureInfo.InvariantCulture)}";
+            string checkCommand = $"[ -f '{remoteVersion}/dataset.json' ] && [ -f '{remoteVersion}/trials.csv' ]";
+            var check = RunAdb(adbPath, $"{devArg}shell \"{checkCommand}\"", 15000);
+            if (check.ExitCode != 0)
+            {
+                PushDatasetAndPlan(adbPath, deviceSerial, dataset, plan);
+                return;
+            }
+
+            string remotePlan = $"{RemoteDatasetsDir}/active_plan.json";
+            string staging = remotePlan + ".tmp";
+            string tempFile = null;
+            bool staged = false;
+            try
+            {
+                string preferred = preferredTempDir;
+                if (string.IsNullOrWhiteSpace(preferred))
+                    preferred = Path.GetDirectoryName(Path.GetDirectoryName(localDir));
+                tempFile = WriteTempFileWithFallback(
+                    "abias_active_plan_" + Guid.NewGuid().ToString("N") + ".json",
+                    SerializeActivePlan(plan), preferred);
+                var push = RunAdb(adbPath, $"{devArg}push \"{tempFile}\" \"{staging}\"", 30000);
+                if (push.ExitCode != 0)
+                    throw new IOException($"推送运行计划到 PICO 失败：{FormatAdbError(push)}");
+                staged = true;
+                string commit = $"[ -f '{staging}' ] && [ ! -d '{remotePlan}' ] && mv -f '{staging}' '{remotePlan}'";
+                var result = RunAdb(adbPath, $"{devArg}shell \"{commit}\"", 15000);
+                if (result.ExitCode != 0)
+                    throw new IOException($"替换头显运行计划失败：{FormatAdbError(result)}");
+                staged = false;
+            }
+            finally
+            {
+                if (staged)
+                {
+                    try
+                    {
+                        RunAdb(adbPath, $"{devArg}shell \"rm -f '{staging}'\"", 10000);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine(ex.Message);
+                    }
+                }
+                TryDeleteTempFile(tempFile);
+            }
+        }
+
         private static string WriteTempFileWithFallback(string fileName, byte[] bytes, string preferredDir = null)
         {
             var candidates = new List<string>();

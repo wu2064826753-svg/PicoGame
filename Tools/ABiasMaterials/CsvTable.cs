@@ -222,7 +222,7 @@ namespace ABiasMaterials
 
             string type = Identify(headers, out int[] columns);
             if (type == null)
-                throw new InvalidDataException("表头与点探测或视觉搜索格式不匹配。普通表格可在「表格文件（XLSX / CSV）」中导入。");
+                throw new InvalidDataException("表头与点探测或视觉搜索格式不匹配。");
             if (rows.Count == 0)
                 throw new InvalidDataException("表格只有表头。请至少填入一条试次。");
 

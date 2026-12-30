@@ -107,6 +107,21 @@
                     </Viewbox>
                     <Viewbox Grid.Column="2" StretchDirection="DownOnly" HorizontalAlignment="Right" VerticalAlignment="Center">
                       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="PicoStatusButton" Style="{StaticResource PicoStatusButton}" Click="PicoStatusClick"
+                                WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="PICO 连接状态"
+                                AutomationProperties.Name="PICO 连接状态">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse x:Name="PicoStatusDot" Width="7" Height="7" Fill="#D4F6F2EA"
+                                         Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="PicoStatusText" Text="未连接 PICO" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <ComboBox x:Name="SharedDeviceCombo" Visibility="Collapsed" Width="196" Margin="6,0,0,0"
+                                  MinHeight="28" Padding="6,2" FontSize="11.5"
+                                  SelectionChanged="SharedDeviceComboSelectionChanged"
+                                  WindowChrome.IsHitTestVisibleInChrome="True"
+                                  ToolTip="选择要同步或拉取的目标 PICO 设备"
+                                  AutomationProperties.Name="共享 PICO 设备" />
                         <Button x:Name="ThemeBackdropButton" Style="{StaticResource WindowCaptionButton}" Click="ToggleBackdrop"
                                 ToolTip="切换磨砂背景：Sunstill 暖影百叶 / 桌面实时穿透" AutomationProperties.Name="切换磨砂背景">
                             <Path Style="{StaticResource ButtonGlyph}" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
@@ -146,68 +161,49 @@
                         <StackPanel x:Name="InputPanel" Margin="12,4,10,4">
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource Step}"><TextBlock Text="1" VerticalAlignment="Center" /></Border>
-                                <TextBlock Style="{StaticResource Heading}" Text="导入材料配置" />
+                                <TextBlock Style="{StaticResource Heading}" Text="选择试次表与图片" />
                             </StackPanel>
-                            <ComboBox x:Name="Mode" SelectionChanged="ChangeMode" Margin="0,13,0,0"
-                                      MinHeight="36" AutomationProperties.Name="导入类型">
-                                <ComboBoxItem Content="实验材料包（表格与图片）" />
-                                <ComboBoxItem Content="表格文件（XLSX / CSV）" />
-                                <ComboBoxItem Content="图片文件" />
-                            </ComboBox>
-                            <TextBlock x:Name="ModeHint" Margin="0,7,0,0" Style="{StaticResource Hint}" />
                             <StackPanel x:Name="CsvPanel" Margin="0,11,0,0">
-                                <TextBlock Text="试次表" Style="{StaticResource Hint}" FontWeight="SemiBold" />
+                                <TextBlock Text="试次表（.xlsx / .csv）" Style="{StaticResource Hint}" FontWeight="SemiBold" />
                                 <DockPanel Margin="0,5,0,0">
                                     <Button DockPanel.Dock="Right" Content="选表格…" Click="ChooseCsv"
                                             Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
                                     <TextBox x:Name="CsvPath" Style="{StaticResource PathField}" AutomationProperties.Name="表格路径" />
                                 </DockPanel>
                             </StackPanel>
-                            <StackPanel x:Name="ImageRootPanel" Margin="0,11,0,0">
-                                <TextBlock Text="图片根目录" Style="{StaticResource Hint}" FontWeight="SemiBold" />
-                                <DockPanel Margin="0,5,0,0">
-                                    <Button DockPanel.Dock="Right" Content="选文件夹…" Click="ChooseImageRoot"
-                                            Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
-                                    <TextBox x:Name="ImageRootPath" Style="{StaticResource PathField}" AutomationProperties.Name="图片目录路径" />
-                                </DockPanel>
-                            </StackPanel>
-                            <StackPanel x:Name="ImageFilesPanel" Margin="0,11,0,0" Visibility="Collapsed">
-                                <TextBlock Text="PNG、JPG、JPEG" Style="{StaticResource Hint}" FontWeight="SemiBold" />
-                                <DockPanel Margin="0,5,0,0">
-                                    <Button DockPanel.Dock="Right" Content="选图片…" Click="ChooseImages"
-                                            Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
-                                    <TextBox x:Name="ImageFileSummary" Style="{StaticResource PathField}" AutomationProperties.Name="所选图片" />
-                                </DockPanel>
-                            </StackPanel>
-                            <StackPanel Margin="0,11,0,0">
-                                <TextBlock Text="保存到" Style="{StaticResource Hint}" FontWeight="SemiBold" />
-                                <DockPanel Margin="0,5,0,0">
-                                    <Button DockPanel.Dock="Right" Content="更改…" Click="ChooseDestination"
-                                            Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
-                                    <TextBox x:Name="DestinationPath" Style="{StaticResource PathField}" AutomationProperties.Name="保存目录" />
-                                </DockPanel>
-                            </StackPanel>
-                            <Button x:Name="ImportButton" Content="检查并导入" Click="ImportFiles" Margin="0,15,0,0"
+                            <DockPanel x:Name="ImageRootPanel" Margin="0,8,0,0">
+                                <Button DockPanel.Dock="Right" Content="更改…" Click="ChooseImageRoot"
+                                        Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
+                                <TextBlock Text="图片目录" Style="{StaticResource Hint}" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <TextBox x:Name="ImageRootPath" Style="{StaticResource PathField}" AutomationProperties.Name="图片目录路径" />
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,0">
+                                <Button DockPanel.Dock="Right" Content="更改…" Click="ChooseDestination"
+                                        Margin="7,0,0,0" Style="{StaticResource CompactGlassButton}" />
+                                <TextBlock Text="保存位置" Style="{StaticResource Hint}" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <TextBox x:Name="DestinationPath" Style="{StaticResource PathField}" AutomationProperties.Name="保存目录" />
+                            </DockPanel>
+                            <Button x:Name="ImportButton" Content="导入材料包" Click="ImportFiles" Margin="0,15,0,0"
                                     Style="{StaticResource PrimaryGlassButton}" MinHeight="40" />
                             <StackPanel x:Name="PicoPlanPanel" Margin="0,15,0,0">
                                 <Border Style="{StaticResource GlassGroup}">
                                     <StackPanel>
                                         <StackPanel Orientation="Horizontal">
                                             <Border Style="{StaticResource Step}"><TextBlock Text="2" VerticalAlignment="Center" /></Border>
-                                            <TextBlock Style="{StaticResource Subheading}" Text="推送到 PICO 与出题计划" />
+                                            <TextBlock Style="{StaticResource Subheading}" Text="出题顺序与循环" />
                                         </StackPanel>
-                                        <TextBlock Style="{StaticResource Hint}" Text="选择已发布的材料包，配置读取顺序与循环规则。" Margin="0,7,0,0" />
-                                        <DockPanel Margin="0,9,0,0">
-                                            <Button x:Name="RefreshPublishedDatasetsButton" DockPanel.Dock="Right" Content="刷新"
-                                                    Click="RefreshPublishedDatasetsClick" Style="{StaticResource CompactGlassButton}" Margin="6,0,0,0" />
-                                            <ComboBox x:Name="PublishedDatasetsCombo" DisplayMemberPath="DisplayText"
-                                                      MinHeight="32" Padding="7,5" ToolTip="材料库中已发布的材料包"
-                                                      AutomationProperties.Name="已导入材料包" />
-                                        </DockPanel>
+                                        <TextBlock Style="{StaticResource Hint}" Text="选择已发布的点探测材料包，修改规则后自动保存计划。" Margin="0,7,0,0" />
+                                        <ComboBox x:Name="PublishedDatasetsCombo" DisplayMemberPath="DisplayText" Margin="0,9,0,0"
+                                                  MinHeight="32" Padding="7,5" ToolTip="材料库中已发布的材料包"
+                                                  SelectionChanged="PlanSelectionChanged" DropDownOpened="PublishedDatasetsDropDownOpened"
+                                                  AutomationProperties.Name="已导入材料包" />
                                         <DockPanel Margin="0,8,0,0">
                                             <TextBlock Text="读取模式" Width="58" VerticalAlignment="Center" FontSize="12"
                                                        Foreground="{StaticResource SecondaryInkBrush}" />
                                             <ComboBox x:Name="OrderModeCombo" SelectedIndex="0" MinHeight="30" Padding="6,4" FontSize="12"
+                                                      SelectionChanged="PlanSelectionChanged"
                                                       AutomationProperties.Name="出题读取模式">
                                                 <ComboBoxItem Content="随机读取（分轮无放回洗牌）" />
                                                 <ComboBoxItem Content="顺序读取" />
@@ -216,30 +212,28 @@
                                         <DockPanel Margin="0,8,0,0">
                                             <CheckBox x:Name="AvoidAdjacentRepeatCheck" DockPanel.Dock="Right" Content="防跨轮连号"
                                                       IsChecked="True" VerticalAlignment="Center" FontSize="12"
+                                                      Checked="PlanCheckChanged" Unchecked="PlanCheckChanged"
                                                       ToolTip="避免上一轮最后一题与下一轮第一题相同" />
                                             <StackPanel Orientation="Horizontal">
                                                 <CheckBox x:Name="LoopEnabledCheck" Content="启用循环" IsChecked="True"
-                                                          VerticalAlignment="Center" FontSize="12" />
+                                                          VerticalAlignment="Center" FontSize="12"
+                                                          Checked="PlanCheckChanged" Unchecked="PlanCheckChanged" />
                                                 <TextBlock Text="循环次数" Margin="10,0,4,0" VerticalAlignment="Center" FontSize="12"
                                                            Foreground="{StaticResource SecondaryInkBrush}" />
                                                 <TextBox x:Name="LoopCountBox" Text="1" Width="44" Padding="3,3" Style="{StaticResource EditField}"
-                                                         MaxLength="3" HorizontalContentAlignment="Center" ToolTip="循环次数，1~100" />
+                                                         MaxLength="3" HorizontalContentAlignment="Center" ToolTip="循环次数，1~100"
+                                                         TextChanged="PlanTextChanged" />
                                             </StackPanel>
                                         </DockPanel>
                                         <DockPanel Margin="0,8,0,0">
                                             <TextBlock Text="随机种子" Width="58" VerticalAlignment="Center" FontSize="12"
                                                        Foreground="{StaticResource SecondaryInkBrush}" />
                                             <TextBox x:Name="RandomSeedBox" Text="0" Style="{StaticResource EditField}"
-                                                     ToolTip="0 = 每次自动随机" />
+                                                     ToolTip="0 = 每次自动随机" TextChanged="PlanTextChanged" />
                                         </DockPanel>
                                         <TextBlock Margin="0,4,0,0" FontSize="11.5" TextWrapping="Wrap"
                                                    Foreground="{StaticResource SecondaryInkBrush}"
-                                                   Text="随机种子填 0 表示每次自动随机；填写固定整数可复现出题顺序。" />
-                                        <Button x:Name="WriteLocalPlanButton" Content="写入本地配置（供编辑器测试）"
-                                                Click="WriteLocalActivePlan" Margin="0,10,0,0" FontSize="12" />
-                                        <Button x:Name="PushDatasetToPicoButton" Content="一键推送材料包与配置到 PICO（USB）"
-                                                Click="PushDatasetToPico" Margin="0,7,0,0" FontSize="12"
-                                                Style="{StaticResource PrimaryGlassButton}" />
+                                                   Text="随机种子填 0 表示每次自动随机；填写固定整数可复现出题顺序。修改后自动保存。" />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -468,7 +462,7 @@
                 <ContentControl Grid.Row="2" Grid.Column="2" Style="{StaticResource GlassCard}" Padding="6,12,4,12">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="12,4,10,4">
-                            <Border Style="{StaticResource GlassGroup}">
+                            <Border x:Name="ReactionTimePolicyGroup" Style="{StaticResource GlassGroup}">
                                 <StackPanel>
                                     <TextBlock Text="头显有效 RT 判定" Style="{StaticResource Subheading}" Margin="4,0,0,8" />
                                     <UniformGrid Columns="2">
@@ -486,7 +480,7 @@
                             <Border Style="{StaticResource GlassGroup}" Margin="0,10,0,0">
                                 <StackPanel>
                                     <TextBlock Text="场次与阶段标签" Style="{StaticResource Subheading}" />
-                                    <CheckBox x:Name="ParamsEnabledCheck" Content="启用外部参数覆写" Margin="0,8,0,0" />
+                                    <CheckBox x:Name="ParamsEnabledCheck" Content="使用本页参数覆写头显（关闭 = 使用游戏内置默认）" Margin="0,8,0,0" />
                                     <TextBlock Text="推送后头显将恢复使用游戏内置默认值" Margin="0,5,0,0">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
@@ -527,18 +521,6 @@
                                     </UniformGrid>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource GlassGroup}" Margin="0,10,0,0">
-                                <StackPanel>
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right" Content="指定 adb" Click="ChooseCustomAdb" Style="{StaticResource CompactGlassButton}" Margin="5,0,0,0" />
-                                        <Button DockPanel.Dock="Right" Content="刷新" Click="RefreshUsbDevices" Style="{StaticResource CompactGlassButton}" />
-                                        <TextBlock Text="推送到 PICO 头显（USB）" Style="{StaticResource Subheading}" TextWrapping="Wrap" />
-                                    </DockPanel>
-                                    <ComboBox x:Name="ParamsDeviceCombo" Margin="0,7,0,0" Padding="7,5" MinHeight="32" AutomationProperties.Name="参数推送设备" />
-                                    <TextBlock x:Name="ParamsDeviceHint" Style="{StaticResource Hint}" Margin="0,6,0,0" />
-                                    <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,0" Text="写入 PICO 后重开一次头显实验生效（ExperimentData/experiment_config.json）" />
-                                </StackPanel>
-                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </ContentControl>
@@ -559,31 +541,30 @@
                                         <TextBlock Style="{StaticResource Subheading}" Text="数据保存仓库" />
                                     </StackPanel>
                                     <DockPanel Margin="0,7,0,0">
-                                        <Button DockPanel.Dock="Right" Content="更改…" Click="ChooseExportWorkspace" Style="{StaticResource CompactGlassButton}" Margin="6,0,0,0" />
                                         <TextBox x:Name="ExportDirBox" Style="{StaticResource PathField}" />
                                     </DockPanel>
-                                    <Button Content="导入本地 CSV 文件夹…" Click="ImportLocalTrialFolder" Margin="0,8,0,0" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                                        <Button Content="更改…" Click="ChooseExportWorkspace" Style="{StaticResource CompactGlassButton}" />
+                                        <Button Content="导入本地 CSV 文件夹…" Click="ImportLocalTrialFolder" Style="{StaticResource CompactGlassButton}"
+                                                Margin="6,0,0,0" ToolTip="兜底导入：从本地文件夹读取 PICO 原始试次 CSV" />
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource GlassGroup}" Margin="0,10,0,0">
                                 <StackPanel>
-                                    <DockPanel>
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                            <Button Content="刷新" Click="RefreshUsbDevices" Style="{StaticResource CompactGlassButton}" Padding="7,4" />
-                                            <Button Content="指定 adb" Click="ChooseCustomAdb" Style="{StaticResource CompactGlassButton}" Padding="7,4" Margin="5,0,0,0" />
-                                        </StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Border Style="{StaticResource Step}"><TextBlock Text="2" VerticalAlignment="Center" /></Border>
-                                            <TextBlock Style="{StaticResource Subheading}" FontSize="13.5" Text="USB 有线拉取（PICO）" />
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <ComboBox x:Name="UsbDeviceCombo" Margin="0,8,0,0" Padding="7,5" MinHeight="32" AutomationProperties.Name="USB 设备" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource Step}"><TextBlock Text="2" VerticalAlignment="Center" /></Border>
+                                        <TextBlock Style="{StaticResource Subheading}" FontSize="13.5" Text="USB 有线拉取（PICO）" />
+                                    </StackPanel>
                                     <TextBlock x:Name="UsbStatusHint" Margin="0,5,0,0" FontSize="12" TextWrapping="Wrap"
-                                               Foreground="{StaticResource SecondaryInkBrush}" Text="插上 PICO 数据线并开启 USB 调试后点击刷新。" />
-                                    <Button x:Name="PullUsbButton" Content="从 PICO 增量拉取数据（USB）" Click="PullFromPicoUsb"
-                                            Margin="0,9,0,0" Style="{StaticResource PrimaryGlassButton}" />
-                                    <Button x:Name="PushWirelessCfgButton" Content="通过 USB 写入无线配置到 PICO" Click="PushWirelessConfigToPico"
-                                            Margin="0,6,0,0" FontSize="12" ToolTip="把下方局域网地址和配对码直接写入头显，拔线后即可自动无线上传" />
+                                               Foreground="{StaticResource SecondaryInkBrush}" Text="插上 PICO 数据线并开启 USB 调试后会自动识别。" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
+                                        <Button x:Name="PullUsbButton" Content="立即拉取" Click="PullFromPicoUsb"
+                                                Style="{StaticResource CompactGlassButton}" ToolTip="从 PICO 增量拉取实验数据" />
+                                        <Button x:Name="PushWirelessCfgButton" Content="写入无线配置到 PICO" Click="PushWirelessConfigToPico"
+                                                Style="{StaticResource CompactGlassButton}" Margin="6,0,0,0" IsEnabled="False"
+                                                ToolTip="把当前局域网地址和真实监听端口写入头显；需先开启无线接收" />
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource GlassGroup}" Margin="0,10,0,0">
@@ -605,10 +586,8 @@
                                     </DockPanel>
                                     <DockPanel Margin="0,7,0,0">
                                         <TextBlock Text="头显连接 IP" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                        <Button DockPanel.Dock="Right" Content="刷新" Click="RefreshWirelessIpClick"
-                                                Style="{StaticResource CompactGlassButton}" Margin="6,0,0,0"
-                                                ToolTip="切换 Wi-Fi 或手机热点后，重新扫描本机局域网 IP" />
                                         <ComboBox x:Name="WirelessIpCombo" MinHeight="28" Padding="6,3" DisplayMemberPath="DisplayLabel"
+                                                  SelectionChanged="WirelessIpChanged"
                                                   ToolTip="选择与头显处于同一局域网的电脑 IPv4 地址" />
                                     </DockPanel>
                                     <TextBox x:Name="WirelessEndpointBox" IsReadOnly="True" Margin="0,7,0,0" Style="{StaticResource PathField}"
@@ -633,18 +612,17 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
                                             <TextBlock Text="最小有效 RT (ms)" FontSize="12" Foreground="{StaticResource SecondaryInkBrush}" />
-                                            <TextBox x:Name="MinRtBox" Style="{StaticResource EditField}" Text="100" Margin="0,3,0,0" LostFocus="FilterTextLostFocus" />
+                                            <TextBox x:Name="MinRtBox" Style="{StaticResource EditField}" Text="100" Margin="0,3,0,0" TextChanged="FilterTextChanged" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
                                             <TextBlock Text="最大有效 RT (ms)" FontSize="12" Foreground="{StaticResource SecondaryInkBrush}" />
-                                            <TextBox x:Name="MaxRtBox" Style="{StaticResource EditField}" Text="3000" Margin="0,3,0,0" LostFocus="FilterTextLostFocus" />
+                                            <TextBox x:Name="MaxRtBox" Style="{StaticResource EditField}" Text="3000" Margin="0,3,0,0" TextChanged="FilterTextChanged" />
                                         </StackPanel>
                                     </Grid>
                                     <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
                                         <CheckBox x:Name="ExcludeTimeoutCheck" Content="剔除超时" IsChecked="True" Checked="FilterOptionChanged" Unchecked="FilterOptionChanged" />
                                         <CheckBox x:Name="EnforceTargetLimitCheck" Content="不超作答时限" IsChecked="True" Margin="14,0,0,0" Checked="FilterOptionChanged" Unchecked="FilterOptionChanged" />
                                     </StackPanel>
-                                    <Button Content="应用 RT 筛选并重算统计" Click="ApplyFilterButtonClick" Margin="0,8,0,0" MinHeight="32" FontSize="12" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -667,25 +645,16 @@
                                 </Border>
                             </DockPanel>
                             <DockPanel DockPanel.Dock="Top" Margin="0,9">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button Content="全选" Click="SelectAllSessions" Style="{StaticResource CompactGlassButton}" />
-                                    <Button Content="全不选" Click="ClearSessionSelection" Style="{StaticResource CompactGlassButton}" Margin="5,0,0,0" />
-                                </StackPanel>
+                                <Button x:Name="ToggleSelectAllButton" DockPanel.Dock="Right" Content="全不选"
+                                        Click="ToggleSelectAllSessions" Style="{StaticResource CompactGlassButton}" />
                                 <StackPanel Orientation="Horizontal">
                                     <Button Content="导入被试名单 CSV…" Click="ImportSubjectRoster" Style="{StaticResource CompactGlassButton}" />
                                     <Button Content="按顺序批量对齐" Click="AutoAlignSubjectsByOrder" Style="{StaticResource CompactGlassButton}"
                                             Margin="6,0,0,0" ToolTip="按名单顺序把被试信息依次对齐到当前勾选的场次" />
                                 </StackPanel>
                             </DockPanel>
-                            <Border DockPanel.Dock="Top" Style="{StaticResource GlassGroup}" Margin="0,0,0,10" Padding="10,6">
-                                <DockPanel>
-                                    <Button DockPanel.Dock="Right" Content="绑定到当前选中场次" Click="BindSelectedSubjectToSession"
-                                            Style="{StaticResource CompactGlassButton}" Margin="8,0,0,0" />
-                                    <TextBlock Text="被试名单" Style="{StaticResource Hint}" Margin="0,0,9,0" />
-                                    <ComboBox x:Name="RosterCombo" DisplayMemberPath="DisplayLabel" MinHeight="29" FontSize="12"
-                                              AutomationProperties.Name="已导入被试名单" />
-                                </DockPanel>
-                            </Border>
+                            <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,9"
+                                       Text="收到新场次会自动按 UID 对齐名单；双击表格单元格可直接编辑被试与阶段信息。" />
                             <local:TableGlass Style="{StaticResource TableSurface}">
                               <Grid>
                                 <DataGrid x:Name="SessionsGrid" SelectionMode="Single"
@@ -746,15 +715,16 @@
             <local:FrostedGlassLayer Grid.Row="2" TargetElement="{Binding ElementName=BackdropSource}" Style="{StaticResource FooterGlass}" />
             <Border Grid.Row="2" Padding="24,0">
                 <DockPanel>
-                    <StackPanel x:Name="ImportFooterButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="OpenResult" Content="打开保存位置" Click="OpenSavedFolder" Style="{StaticResource GhostGlassButton}" IsEnabled="False" Margin="12,0,0,0" />
+                    <StackPanel x:Name="ImportFooterButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Button x:Name="OpenResult" Content="打开保存位置" Click="OpenSavedFolder" Style="{StaticResource GhostGlassButton}" IsEnabled="False" />
+                        <Button x:Name="PushDatasetToPicoButton" Content="一键同步到 PICO（材料包 + 计划 + 参数）" Click="PushDatasetToPico"
+                                Style="{StaticResource FooterPrimaryButton}" Margin="8,0,0,0" />
                     </StackPanel>
                     <Viewbox x:Name="ParamsFooterButtons" DockPanel.Dock="Right" StretchDirection="DownOnly"
                              VerticalAlignment="Center" Visibility="Collapsed" Margin="12,0,0,0">
                       <StackPanel Orientation="Horizontal">
                         <Button Content="恢复出厂默认" Click="ResetExperimentConfig" Style="{StaticResource GhostGlassButton}" />
-                        <Button Content="仅保存到本地（编辑器测试）" Click="SaveExperimentConfig" Style="{StaticResource GhostGlassButton}" Margin="8,0,0,0" />
-                        <Button Content="一键推送实验参数到 PICO（USB）" Click="PushExperimentConfig" Style="{StaticResource FooterPrimaryButton}" Margin="8,0,0,0" />
+                        <Button Content="一键同步参数到 PICO" Click="PushExperimentConfig" Style="{StaticResource FooterPrimaryButton}" Margin="8,0,0,0" />
                       </StackPanel>
                     </Viewbox>
                     <StackPanel x:Name="ExportFooterButtons" DockPanel.Dock="Right" Orientation="Horizontal"
